@@ -1,0 +1,204 @@
+import type { DocumentError } from './types';
+
+/**
+ * Extract text from DOCX file using mammoth
+ */
+export async function extractTextFromDOCX(file: File): Promise<string> {
+  try {
+    const mammoth = await import('mammoth');
+    const arrayBuffer = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    
+    if (!result.value.trim()) {
+      throw {
+        type: 'EMPTY_CONTENT',
+        message: 'File DOCX tidak mengandung teks yang dapat dibaca.',
+      } as DocumentError;
+    }
+    
+    return result.value.trim();
+  } catch (error) {
+    if ((error as DocumentError).type) {
+      throw error;
+    }
+    throw {
+      type: 'PARSE_ERROR',
+      message: 'Gagal membaca file DOCX. Pastikan file tidak rusak atau terproteksi.',
+    } as DocumentError;
+  }
+}
+
+/**
+ * Extract text from PDF file using pdf.js
+ * Note: Requires pdfjs-dist to be installed
+ */
+export async function extractTextFromPDF(file: File): Promise<string> {
+  try {
+    // Dynamic import to avoid SSR issues
+    const pdfjsLib = await import('pdfjs-dist');
+
+    // Set worker source
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+    let fullText = '';
+
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .join(' ');
+      fullText += pageText + '\n\n';
+    }
+
+    if (!fullText.trim()) {
+      throw {
+        type: 'EMPTY_CONTENT',
+        message: 'File PDF tidak mengandung teks yang dapat dibaca.',
+      } as DocumentError;
+    }
+
+    return fullText.trim();
+  } catch (error) {
+    if ((error as DocumentError).type) {
+      throw error;
+    }
+    throw {
+      type: 'PARSE_ERROR',
+      message: 'Gagal membaca file PDF. Pastikan file tidak rusak atau terproteksi.',
+    } as DocumentError;
+  }
+}
+
+/**
+ * Check if file is a valid document type
+ */
+export function isValidDocumentType(file: File): boolean {
+  const validTypes = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
+    'text/plain',
+  ];
+  return validTypes.includes(file.type);
+}
+
+/**
+ * Get file extension
+ */
+export function getFileExtension(filename: string): string {
+  return filename.split('.').pop()?.toLowerCase() || '';
+}
+
+/**
+ * Extract text from file based on type
+ */
+export async function extractTextFromFile(file: File): Promise<string> {
+  const extension = getFileExtension(file.name);
+
+  if (extension === 'pdf' || file.type === 'application/pdf') {
+    return extractTextFromPDF(file);
+  }
+
+  if (extension === 'txt' || file.type === 'text/plain') {
+    return file.text();
+  }
+
+  if (extension === 'docx' || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    return extractTextFromDOCX(file);
+  }
+
+  throw {
+    type: 'INVALID_FORMAT',
+    message: 'Format file tidak didukung. Gunakan PDF atau TXT.',
+  } as DocumentError;
+}
+
+/**
+ * Chunk text into smaller pieces for processing
+ * Preserves paragraph boundaries where possible
+ */
+export function chunkText(text: string, maxLength: number = 4000): string[] {
+  if (text.length <= maxLength) {
+    return [text];
+  }
+
+  const chunks: string[] = [];
+  const paragraphs = text.split(/\n\n+/);
+
+  let currentChunk = '';
+
+  for (const paragraph of paragraphs) {
+    // If single paragraph is too long, split by sentences
+    if (paragraph.length > maxLength) {
+      if (currentChunk) {
+        chunks.push(currentChunk.trim());
+        currentChunk = '';
+      }
+
+      const sentences = paragraph.split(/(?<=[.!?])\s+/);
+      for (const sentence of sentences) {
+        if (currentChunk.length + sentence.length + 1 > maxLength) {
+          if (currentChunk) {
+            chunks.push(currentChunk.trim());
+          }
+          // If single sentence is too long, force split
+          if (sentence.length > maxLength) {
+            for (let i = 0; i < sentence.length; i += maxLength) {
+              chunks.push(sentence.slice(i, i + maxLength));
+            }
+            currentChunk = '';
+          } else {
+            currentChunk = sentence;
+          }
+        } else {
+          currentChunk += (currentChunk ? ' ' : '') + sentence;
+        }
+      }
+    } else if (currentChunk.length + paragraph.length + 2 > maxLength) {
+      chunks.push(currentChunk.trim());
+      currentChunk = paragraph;
+    } else {
+      currentChunk += (currentChunk ? '\n\n' : '') + paragraph;
+    }
+  }
+
+  if (currentChunk.trim()) {
+    chunks.push(currentChunk.trim());
+  }
+
+  return chunks;
+}
+
+/**
+ * Estimate reading time in minutes
+ */
+export function estimateReadingTime(text: string): number {
+  const wordsPerMinute = 200;
+  const words = text.split(/\s+/).length;
+  return Math.ceil(words / wordsPerMinute);
+}
+
+/**
+ * Get document statistics
+ */
+export function getDocumentStats(text: string): {
+  characters: number;
+  words: number;
+  paragraphs: number;
+  estimatedReadingTime: number;
+} {
+  const characters = text.length;
+  const words = text.split(/\s+/).filter((w) => w.length > 0).length;
+  const paragraphs = text.split(/\n\n+/).filter((p) => p.trim().length > 0).length;
+  const estimatedReadingTime = estimateReadingTime(text);
+
+  return {
+    characters,
+    words,
+    paragraphs,
+    estimatedReadingTime,
+  };
+}
