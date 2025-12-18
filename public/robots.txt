@@ -1,0 +1,9 @@
+# SidangAI Robots.txt
+User-agent: *
+Allow: /
+
+# Sitemap
+Sitemap: https://sidangai.meowlabs.id/sitemap.xml
+
+# Disallow admin/private paths
+Disallow: /api/
