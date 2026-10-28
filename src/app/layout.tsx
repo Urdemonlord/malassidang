@@ -21,6 +21,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://sidangah.meowlabs.id'),
   title: {
     default: 'SidangAI - Platform #1 Latihan Sidang Skripsi Gratis di Indonesia',
     template: '%s | SidangAI',
@@ -57,7 +58,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'id_ID',
-    url: 'https://sidangai.meowlabs.id',
+    url: 'https://sidangah.meowlabs.id',
     siteName: 'SidangAI',
     title: 'SidangAI - Platform #1 Latihan Sidang Skripsi Gratis di Indonesia',
     description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Fitur voice call interaktif, berbagai karakter penguji, bank soal lengkap. 100% Gratis!',
@@ -86,7 +87,7 @@ export const metadata: Metadata = {
   },
   manifest: '/manifest.json',
   alternates: {
-    canonical: 'https://sidangai.meowlabs.id',
+    canonical: 'https://sidangah.meowlabs.id',
   },
   category: 'education',
 };
