@@ -1,5 +1,7 @@
 import { ImageResponse } from 'next/og';
 
+export const dynamic = 'force-static';
+
 export const alt = 'SidangAI - Latihan Sidang Skripsi dengan AI';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
@@ -20,10 +22,10 @@ export default function OpenGraphImage() {
           fontFamily: 'sans-serif',
         }}
       >
-        <div style={{ fontSize: 34, fontWeight: 700, marginBottom: 40 }}>
+        <div style={{ display: 'flex', fontSize: 34, fontWeight: 700, marginBottom: 40 }}>
           Sidang<span style={{ color: '#1769FF' }}>AI</span>
         </div>
-        <div style={{ fontSize: 76, fontWeight: 800, lineHeight: 1.05 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', fontSize: 76, fontWeight: 800, lineHeight: 1.05 }}>
           SIDANG BESOK?
           <br />
           UJI DIRI SEBELUM
