@@ -1,27 +1,24 @@
 {
   "name": "SidangAI - Latihan Sidang Skripsi",
   "short_name": "SidangAI",
-  "description": "Platform #1 Latihan Sidang Skripsi Gratis di Indonesia dengan AI sebagai dosen penguji",
+  "description": "Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#7c3aed",
+  "background_color": "#F8F8F6",
+  "theme_color": "#F8F8F6",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ],
-  "categories": ["education", "productivity"],
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "lang": "id",
   "dir": "ltr"
 }

@@ -17,16 +17,16 @@ const geistMono = localFont({
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#7c3aed',
+  themeColor: '#F8F8F6',
 };
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://sidangah.meowlabs.id'),
   title: {
-    default: 'SidangAI - Platform #1 Latihan Sidang Skripsi Gratis di Indonesia',
+    default: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
     template: '%s | SidangAI',
   },
-  description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Fitur voice call interaktif, berbagai karakter penguji, bank soal lengkap. 100% Gratis!',
+  description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   keywords: [
     'sidang skripsi',
     'latihan sidang',
@@ -60,22 +60,13 @@ export const metadata: Metadata = {
     locale: 'id_ID',
     url: 'https://sidangah.meowlabs.id',
     siteName: 'SidangAI',
-    title: 'SidangAI - Platform #1 Latihan Sidang Skripsi Gratis di Indonesia',
-    description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Fitur voice call interaktif, berbagai karakter penguji, bank soal lengkap. 100% Gratis!',
-    images: [
-      {
-        url: '/og-image.png',
-        width: 1200,
-        height: 630,
-        alt: 'SidangAI - Latihan Sidang Skripsi dengan AI',
-      },
-    ],
+    title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
+    description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'SidangAI - Platform #1 Latihan Sidang Skripsi Gratis',
-    description: 'Latihan sidang skripsi dengan AI sebagai dosen penguji. Voice call interaktif, bank soal lengkap. 100% Gratis!',
-    images: ['/og-image.png'],
+    title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
+    description: 'Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri.',
     creator: '@meowlabsid',
   },
   icons: {
@@ -83,7 +74,6 @@ export const metadata: Metadata = {
       { url: '/favicon.ico', sizes: 'any' },
       { url: '/icon.svg', type: 'image/svg+xml' },
     ],
-    apple: '/apple-touch-icon.png',
   },
   manifest: '/manifest.json',
   alternates: {
@@ -102,9 +92,8 @@ export default function RootLayout({
       <head>
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       </head>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-gray-50`}>
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-paper`}>
         <AppProvider>{children}</AppProvider>
       </body>
     </html>

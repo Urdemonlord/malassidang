@@ -1,7 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useReducer, useEffect, useCallback } from 'react';
-import type { ExaminerPersona, Message, SimulationSession, SessionFeedback } from './types';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useState } from 'react';
+import type { AIModel, ExaminerPersona, Message, SimulationSession, SessionFeedback } from './types';
 import { DEFAULT_PERSONAS, AVAILABLE_MODELS, DEFAULT_MODEL_ID } from './config';
 import * as storage from './storage';
 
@@ -116,7 +116,7 @@ interface AppContextValue {
   setListening: (listening: boolean) => void;
   setSpeaking: (speaking: boolean) => void;
   // Data
-  availableModels: typeof AVAILABLE_MODELS;
+  availableModels: AIModel[];
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -124,6 +124,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 // ==================== PROVIDER ====================
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
+  const [availableModels, setAvailableModels] = useState<AIModel[]>(AVAILABLE_MODELS);
 
   // Load initial data
   useEffect(() => {
@@ -133,6 +134,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const savedModel = storage.getSelectedModel();
     dispatch({ type: 'SELECT_MODEL', payload: savedModel });
+
+    // Refresh the free model list from the live OpenRouter catalogue.
+    // Free models rotate often. A static list rots. On failure the
+    // static fallback in config.ts stays in place.
+    let cancelled = false;
+    fetch('https://openrouter.ai/api/v1/models')
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((data: { data?: Array<{ id: string; name?: string; context_length?: number }> }) => {
+        if (cancelled || !Array.isArray(data.data)) return;
+        const freeModels: AIModel[] = data.data
+          .filter((m) => m.id.endsWith(':free'))
+          .map((m) => ({
+            id: m.id,
+            name: m.name || m.id,
+            description: 'Model gratis dari OpenRouter',
+            provider: m.id.split('/')[0],
+            contextLength: m.context_length || 0,
+            isFree: true,
+          }));
+        if (freeModels.length === 0) return;
+        const paidModels = AVAILABLE_MODELS.filter((m) => !m.isFree);
+        const liveModels = [...freeModels, ...paidModels];
+        setAvailableModels(liveModels);
+        if (!liveModels.some((m) => m.id === savedModel)) {
+          const fallback = liveModels.some((m) => m.id === DEFAULT_MODEL_ID)
+            ? DEFAULT_MODEL_ID
+            : freeModels[0].id;
+          dispatch({ type: 'SELECT_MODEL', payload: fallback });
+          storage.setSelectedModel(fallback);
+        }
+      })
+      .catch(() => {
+        // Keep the static fallback list.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ==================== PERSONA ACTIONS ====================
@@ -229,7 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setError,
     setListening,
     setSpeaking,
-    availableModels: AVAILABLE_MODELS,
+    availableModels,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

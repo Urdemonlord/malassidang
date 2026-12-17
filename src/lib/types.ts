@@ -37,10 +37,11 @@ export interface SimulationSession {
 }
 
 export interface SessionFeedback {
-  overallScore: number; // 1-100
+  overallScore: number; // 1-100, ignored when evaluationFailed is true
   strengths: string[];
   improvements: string[];
   summary: string;
+  evaluationFailed?: boolean;
 }
 
 // ==================== DOCUMENT REVIEW ====================

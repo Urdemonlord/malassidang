@@ -17,55 +17,51 @@ export default function BankSoalPage() {
   });
 
   const categoryLabels: Record<string, string> = {
-    metodologi: '📊 Metodologi',
-    teori: '📖 Teori',
-    hasil: '📈 Hasil',
-    saran: '💡 Saran',
-    umum: '🎯 Umum',
+    metodologi: 'Metodologi',
+    teori: 'Teori',
+    hasil: 'Hasil',
+    saran: 'Saran',
+    umum: 'Umum',
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 -right-40 w-80 h-80 bg-amber-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-orange-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-      </div>
+    <div className="min-h-screen bg-paper text-ink">
 
-      <header className="relative z-10 border-b border-white/10 backdrop-blur-md bg-white/5">
+      <header className="border-b border-line bg-paper">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-          <Link href="/" className="text-purple-300 hover:text-white transition-colors">← Kembali</Link>
-          <h1 className="text-xl font-bold text-white">📚 Bank Soal Sidang</h1>
+          <Link href="/" className="text-secondary hover:text-ink transition-colors">Kembali</Link>
+          <h1 className="text-xl font-bold text-ink">Bank Soal Sidang</h1>
         </div>
       </header>
 
-      <main className="relative z-10 max-w-4xl mx-auto px-4 py-8">
+      <main className="max-w-4xl mx-auto px-4 py-8">
         {/* Filters */}
-        <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6 mb-6">
-          <h2 className="font-semibold text-white mb-4">🔍 Filter Pertanyaan</h2>
+        <div className="bg-surface rounded-[10px] border border-line shadow-subtle p-6 mb-6">
+          <h2 className="font-semibold text-ink mb-4">Filter Pertanyaan</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-purple-200 mb-2">Bidang Studi</label>
+              <label className="block text-sm font-medium text-secondary mb-2">Bidang Studi</label>
               <select
                 value={selectedField}
                 onChange={(e) => setSelectedField(e.target.value)}
-                className="w-full px-4 py-3 bg-slate-800 border border-white/20 rounded-xl text-white focus:border-purple-500 focus:outline-none"
+                className="w-full px-4 py-3 bg-surface border border-line rounded-lg text-ink focus:border-primary focus:outline-none"
               >
-                <option value="" className="bg-slate-800 text-white">Semua Bidang</option>
+                <option value="" className="bg-surface text-ink">Semua Bidang</option>
                 {FIELDS_OF_STUDY.map((field) => (
-                  <option key={field} value={field} className="bg-slate-800 text-white">{field}</option>
+                  <option key={field} value={field} className="bg-surface text-ink">{field}</option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-purple-200 mb-2">Kategori</label>
+              <label className="block text-sm font-medium text-secondary mb-2">Kategori</label>
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full px-4 py-3 bg-slate-800 border border-white/20 rounded-xl text-white focus:border-purple-500 focus:outline-none"
+                className="w-full px-4 py-3 bg-surface border border-line rounded-lg text-ink focus:border-primary focus:outline-none"
               >
-                <option value="" className="bg-slate-800 text-white">Semua Kategori</option>
+                <option value="" className="bg-surface text-ink">Semua Kategori</option>
                 {QUESTION_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat} className="bg-slate-800 text-white">{categoryLabels[cat]}</option>
+                  <option key={cat} value={cat} className="bg-surface text-ink">{categoryLabels[cat]}</option>
                 ))}
               </select>
             </div>
@@ -75,38 +71,38 @@ export default function BankSoalPage() {
         {/* Questions */}
         <div className="space-y-4">
           {filteredQuestions.length === 0 ? (
-            <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-8 text-center">
-              <p className="text-purple-300">Tidak ada pertanyaan untuk filter yang dipilih.</p>
+            <div className="bg-surface rounded-[10px] border border-line shadow-subtle p-8 text-center">
+              <p className="text-secondary">Tidak ada pertanyaan untuk filter yang dipilih.</p>
             </div>
           ) : (
             filteredQuestions.map((question) => (
-              <div key={question.id} className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 overflow-hidden hover:border-purple-500/50 transition-all">
+              <div key={question.id} className="bg-surface rounded-[10px] border border-line shadow-subtle overflow-hidden hover:border-primary transition-all">
                 <button
                   onClick={() => setExpandedQuestion(expandedQuestion === question.id ? null : question.id)}
-                  className="w-full p-6 text-left hover:bg-white/5 transition-colors"
+                  className="w-full p-6 text-left hover:bg-surface transition-colors"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-xs bg-purple-500/30 text-purple-200 px-2 py-0.5 rounded">{question.fieldOfStudy}</span>
-                        <span className="text-xs bg-amber-500/30 text-amber-200 px-2 py-0.5 rounded">{categoryLabels[question.category]}</span>
+                        <span className="text-xs bg-[#EAF1FF] text-secondary px-2 py-0.5 rounded">{question.fieldOfStudy}</span>
+                        <span className="text-xs bg-[#FFF4DE] text-secondary px-2 py-0.5 rounded">{categoryLabels[question.category]}</span>
                       </div>
-                      <p className="font-medium text-white">{question.question}</p>
+                      <p className="font-medium text-ink">{question.question}</p>
                     </div>
-                    <span className="text-purple-400">{expandedQuestion === question.id ? '▲' : '▼'}</span>
+                    <span className="text-muted">{expandedQuestion === question.id ? 'Tutup' : 'Buka'}</span>
                   </div>
                 </button>
 
                 {expandedQuestion === question.id && (
-                  <div className="px-6 pb-6 border-t border-white/10">
+                  <div className="px-6 pb-6 border-t border-line">
                     <div className="mt-4 space-y-4">
-                      <div className="p-4 bg-green-500/10 rounded-xl border border-green-500/30">
-                        <h4 className="font-semibold text-green-400 mb-2">💡 Tips Menjawab</h4>
-                        <p className="text-purple-200">{question.tips}</p>
+                      <div className="p-4 bg-[#F2FAF6] rounded-lg border border-success/40">
+                        <h4 className="font-semibold text-success mb-2">Tips Menjawab</h4>
+                        <p className="text-secondary">{question.tips}</p>
                       </div>
-                      <div className="p-4 bg-blue-500/10 rounded-xl border border-blue-500/30">
-                        <h4 className="font-semibold text-blue-400 mb-2">✅ Contoh Jawaban</h4>
-                        <p className="text-purple-200">{question.exampleAnswer}</p>
+                      <div className="p-4 bg-[#F2F7FF] rounded-lg border border-primary/30">
+                        <h4 className="font-semibold text-primary mb-2">Contoh Jawaban</h4>
+                        <p className="text-secondary">{question.exampleAnswer}</p>
                       </div>
                     </div>
                   </div>
@@ -117,9 +113,9 @@ export default function BankSoalPage() {
         </div>
 
         {/* Info */}
-        <div className="mt-8 p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl">
-          <p className="text-amber-200 text-sm">
-            💡 <strong>Tips:</strong> Gunakan pertanyaan ini sebagai latihan. Coba jawab sendiri dulu sebelum melihat contoh jawaban!
+        <div className="mt-8 p-4 bg-[#FFFBF0] border border-warning/40 rounded-lg">
+          <p className="text-secondary text-sm">
+            <strong>Tips:</strong> Gunakan pertanyaan ini sebagai latihan. Coba jawab sendiri dulu sebelum melihat contoh jawaban!
           </p>
         </div>
       </main>

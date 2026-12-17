@@ -1,36 +1,72 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SidangAI (Malas Sidang)
 
-## Getting Started
+Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji.
+Pilih karakter penguji, jawab lewat suara atau teks, lalu terima evaluasi di akhir sesi.
 
-First, run the development server:
+Situs live: https://sidangah.meowlabs.id
+
+## Cara kerja
+
+SidangAI tidak punya server, akun, atau pembayaran.
+Kamu memakai API key OpenRouter kamu sendiri (BYOK, bring your own key).
+Key dan data sesi tersimpan lokal di browser kamu.
+Isi yang kamu kirim untuk simulasi diteruskan langsung dari browser ke OpenRouter.
+
+Model gratis dipilih dari katalog OpenRouter.
+Daftar model gratis diperbarui saat aplikasi dibuka, jadi model yang sudah pensiun tidak dipakai lagi.
+Model berbayar memakai saldo API key kamu sendiri.
+
+## Fitur
+
+- Simulasi sidang dengan 6 persona penguji bawaan, plus persona custom.
+- Input suara dan suara penguji lewat Web Speech API, dengan jawaban teks sebagai cadangan.
+- Upload skripsi PDF, DOCX, atau TXT, atau paste abstrak.
+- Evaluasi akhir sesi dari transkrip. Jika evaluasi gagal, aplikasi mengatakannya. Skor tidak dikarang.
+- Review dokumen per bagian.
+- Bank soal latihan dan riwayat sesi lokal.
+
+## Menjalankan lokal
+
+Butuh Node.js 20 atau lebih baru.
 
 ```bash
+npm install --legacy-peer-deps
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Buka http://localhost:3000.
+Saat mulai simulasi, masukkan API key dari https://openrouter.ai/keys.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Perintah lain:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm test        # property tests (vitest)
+npm run build   # build produksi
+npm start       # jalankan build produksi
+```
 
-## Learn More
+## Konfigurasi
 
-To learn more about Next.js, take a look at the following resources:
+Tidak ada API key server.
+Dua variabel opsional untuk identitas situs di OpenRouter:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+NEXT_PUBLIC_SITE_NAME=SidangAI
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Lihat `.env.local.example`.
 
-## Deploy on Vercel
+## Deploy
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Aplikasi ini Next.js statis di sisi klien.
+Deploy ke Vercel atau host Next.js lain tanpa variabel rahasia.
+Domain live saat ini dilayani dari Vercel di sidangah.meowlabs.id.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Arah proyek
+
+SidangAI diarahkan menjadi alternatif simulasi sidang yang open source dan gratis.
+Lisensi MIT direncanakan, menunggu keputusan final pemilik repo.
+Sampai lisensi ditambahkan, anggap kode ini belum berlisensi terbuka.
+
+Dibuat oleh [Meow Labs](https://meowlabs.id).
