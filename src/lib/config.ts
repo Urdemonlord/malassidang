@@ -6,7 +6,7 @@ export const DEFAULT_PERSONAS: ExaminerPersona[] = [
     id: 'prof-hardono',
     name: 'Prof. Dr. Hardono, M.Kom',
     description: 'Pakar Metodologi Penelitian • Tegas & Kritis • 25 tahun pengalaman',
-    avatar: '👨‍🏫',
+    avatar: 'HH',
     type: 'galak',
     systemPrompt: `Kamu adalah Prof. Dr. Hardono, M.Kom - dosen senior dengan 25 tahun pengalaman di bidang metodologi penelitian dan sistem informasi.
 
@@ -30,7 +30,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
     id: 'bu-sari',
     name: 'Dr. Sari Dewi, M.Pd',
     description: 'Ahli Pendidikan & Psikologi • Ramah & Supportif • Pembimbing favorit',
-    avatar: '👩‍🏫',
+    avatar: 'SD',
     type: 'ramah',
     systemPrompt: `Kamu adalah Dr. Sari Dewi, M.Pd - dosen yang dikenal ramah dan supportif, ahli di bidang pendidikan dan psikologi.
 
@@ -54,7 +54,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
     id: 'pak-wijaya',
     name: 'Dr. Ir. Wijaya, M.T',
     description: 'Pakar Statistik & Analisis Data • Detail & Teknis • Ahli angka',
-    avatar: '🧑‍💼',
+    avatar: 'WJ',
     type: 'detail',
     systemPrompt: `Kamu adalah Dr. Ir. Wijaya, M.T - dosen yang sangat detail dan teknis, ahli di bidang statistik dan analisis data.
 
@@ -78,7 +78,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
     id: 'bu-ratna',
     name: 'Prof. Ratna Kusuma, Ph.D',
     description: 'Pakar Manajemen & Bisnis • Praktis & Aplikatif • Koneksi industri luas',
-    avatar: '👩‍💼',
+    avatar: 'RK',
     type: 'random',
     systemPrompt: `Kamu adalah Prof. Ratna Kusuma, Ph.D - dosen senior dengan pengalaman industri, ahli di bidang manajemen dan bisnis.
 
@@ -102,7 +102,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
     id: 'pak-ahmad',
     name: 'Dr. Ahmad Faisal, S.H., M.H',
     description: 'Pakar Hukum & Regulasi • Kritis & Analitis • Fokus aspek legal',
-    avatar: '👨‍⚖️',
+    avatar: 'AF',
     type: 'galak',
     systemPrompt: `Kamu adalah Dr. Ahmad Faisal, S.H., M.H - dosen hukum yang kritis dan analitis, ahli di bidang hukum dan regulasi.
 
@@ -125,7 +125,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
     id: 'bu-maya',
     name: 'Dr. Maya Indira, M.Sc',
     description: 'Pakar Teknologi & Inovasi • Modern & Open-minded • Update tren terbaru',
-    avatar: '👩‍🔬',
+    avatar: 'MI',
     type: 'ramah',
     systemPrompt: `Kamu adalah Dr. Maya Indira, M.Sc - dosen muda yang modern dan open-minded, ahli di bidang teknologi dan inovasi.
 
@@ -147,68 +147,61 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
 ];
 
 // ==================== AVAILABLE AI MODELS ====================
+// Fallback list, verified live on OpenRouter on 18 Dec 2026.
+// The context provider refreshes free models from the OpenRouter
+// catalogue at runtime, so this list only covers a failed fetch.
 export const AVAILABLE_MODELS: AIModel[] = [
-  // Free Models (Updated December 2024)
   {
-    id: 'google/gemini-2.0-flash-exp:free',
-    name: 'Gemini 2.0 Flash (Free)',
-    description: 'Model gratis terbaru dari Google, sangat cepat',
+    id: 'google/gemma-4-31b-it:free',
+    name: 'Gemma 4 31B (Free)',
+    description: 'Model gratis dari Google',
     provider: 'Google',
+    contextLength: 262144,
+    isFree: true,
+  },
+  {
+    id: 'google/gemma-4-26b-a4b-it:free',
+    name: 'Gemma 4 26B A4B (Free)',
+    description: 'Model gratis dari Google, lebih ringan',
+    provider: 'Google',
+    contextLength: 262144,
+    isFree: true,
+  },
+  {
+    id: 'z-ai/glm-5.3:free',
+    name: 'GLM 5.3 (Free)',
+    description: 'Model gratis dari Z.ai',
+    provider: 'Z.ai',
     contextLength: 1048576,
     isFree: true,
   },
   {
-    id: 'meta-llama/llama-3.2-3b-instruct:free',
-    name: 'Llama 3.2 3B (Free)',
-    description: 'Model gratis ringan dari Meta',
-    provider: 'Meta',
-    contextLength: 131072,
+    id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+    name: 'Nemotron 3 Ultra (Free)',
+    description: 'Model gratis dari NVIDIA',
+    provider: 'NVIDIA',
+    contextLength: 1000000,
     isFree: true,
   },
   {
-    id: 'qwen/qwen-2.5-72b-instruct:free',
-    name: 'Qwen 2.5 72B (Free)',
-    description: 'Model gratis powerful dari Alibaba',
-    provider: 'Qwen',
-    contextLength: 131072,
+    id: 'nvidia/nemotron-3.5-lightning:free',
+    name: 'Nemotron 3.5 Lightning (Free)',
+    description: 'Model gratis dari NVIDIA, cepat',
+    provider: 'NVIDIA',
+    contextLength: 1000000,
     isFree: true,
   },
-  {
-    id: 'deepseek/deepseek-chat:free',
-    name: 'DeepSeek Chat (Free)',
-    description: 'Model gratis dari DeepSeek, bagus untuk bahasa Indonesia',
-    provider: 'DeepSeek',
-    contextLength: 65536,
-    isFree: true,
-  },
-  // Paid Models
   {
     id: 'openai/gpt-4o-mini',
     name: 'GPT-4o Mini',
-    description: 'Model cepat dan ekonomis dari OpenAI',
+    description: 'Model berbayar dari OpenAI, memakai saldo API key kamu',
     provider: 'OpenAI',
     contextLength: 128000,
     isFree: false,
   },
-  {
-    id: 'anthropic/claude-3-haiku',
-    name: 'Claude 3 Haiku',
-    description: 'Model cepat dari Anthropic',
-    provider: 'Anthropic',
-    contextLength: 200000,
-    isFree: false,
-  },
-  {
-    id: 'anthropic/claude-3.5-sonnet',
-    name: 'Claude 3.5 Sonnet',
-    description: 'Model canggih dari Anthropic',
-    provider: 'Anthropic',
-    contextLength: 200000,
-    isFree: false,
-  },
 ];
 
-export const DEFAULT_MODEL_ID = 'google/gemini-2.0-flash-exp:free';
+export const DEFAULT_MODEL_ID = 'google/gemma-4-31b-it:free';
 
 // ==================== SAMPLE BANK SOAL ====================
 export const SAMPLE_BANK_SOAL: BankSoalQuestion[] = [

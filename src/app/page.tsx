@@ -2,352 +2,443 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { DEFAULT_PERSONAS } from '@/lib/config';
+import { Icon, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
 const features = [
   {
     title: 'Simulasi Sidang',
-    description: 'Latihan sidang interaktif dengan AI penguji, fitur voice call seperti Zoom',
-    icon: '🎓',
+    description: 'Latihan tanya jawab dengan AI yang berperan sebagai dosen penguji.',
+    icon: 'video' as const,
     href: '/simulation',
-    gradient: 'from-violet-500 to-purple-600',
   },
   {
-    title: 'Review Dokumen',
-    description: 'AI menganalisis skripsi/tesis untuk menemukan kelemahan',
-    icon: '📄',
-    href: '/review',
-    gradient: 'from-cyan-500 to-blue-600',
+    title: 'Beragam Dosen AI',
+    description: 'Pilih penguji sesuai bidang dan karakter pertanyaan.',
+    icon: 'users' as const,
+    href: '/simulation',
+  },
+  {
+    title: 'Analisis Jawaban',
+    description: 'Dapatkan evaluasi dan saran setelah sesi selesai.',
+    icon: 'chart' as const,
+    href: '/simulation',
   },
   {
     title: 'Bank Soal',
-    description: 'Kumpulan pertanyaan sidang per bidang studi',
-    icon: '📚',
+    description: 'Latihan dengan kumpulan pertanyaan dari beberapa topik.',
+    icon: 'book' as const,
     href: '/bank-soal',
-    gradient: 'from-amber-500 to-orange-600',
   },
   {
-    title: 'Riwayat Latihan',
-    description: 'Lihat hasil dan progress latihan sidang sebelumnya',
-    icon: '📜',
+    title: 'Review Dokumen (Opsional)',
+    description: 'Unggah skripsi untuk pertanyaan yang lebih kontekstual.',
+    icon: 'search' as const,
+    href: '/review',
+  },
+  {
+    title: 'Riwayat & Progress',
+    description: 'Lihat perkembangan latihanmu dari waktu ke waktu.',
+    icon: 'history' as const,
     href: '/history',
-    gradient: 'from-pink-500 to-rose-600',
   },
 ];
 
-const stats = [
-  { value: '6+', label: 'Dosen Penguji', icon: '👨‍🏫' },
-  { value: '12+', label: 'Bidang Studi', icon: '📖' },
-  { value: '100%', label: 'Gratis', icon: '🆓' },
+const honestFacts = [
+  { value: 'Gratis', label: 'Dengan API key OpenRouter kamu sendiri' },
+  { value: 'Tanpa akun', label: 'Tidak ada pendaftaran di SidangAI' },
+  { value: 'Lokal', label: 'Data tersimpan di browser kamu' },
+  { value: '6 persona', label: 'Karakter penguji siap pakai' },
 ];
 
-const testimonials = [
+const apiKeySteps = [
   {
-    name: 'Rina Safitri',
-    university: 'Universitas Indonesia',
-    avatar: '👩‍🎓',
-    text: 'SidangAI sangat membantu! Saya jadi lebih percaya diri saat sidang karena sudah latihan dengan berbagai tipe penguji.',
-    rating: 5,
+    title: 'Kunjungi OpenRouter',
+    desc: 'Buka openrouter.ai/keys di browser kamu.',
+    link: 'https://openrouter.ai/keys',
   },
+  { title: 'Daftar atau login', desc: 'Masuk dengan akun Google atau GitHub kamu.', link: '' },
+  { title: 'Buat API key', desc: 'Klik tombol Create Key untuk membuat key baru.', link: '' },
+  { title: 'Salin API key', desc: 'Key dimulai dengan sk-or-. Simpan di tempat aman.', link: '' },
   {
-    name: 'Ahmad Fauzi',
-    university: 'ITB',
-    avatar: '👨‍🎓',
-    text: 'Fitur voice call-nya keren banget, berasa sidang beneran. Pertanyaan AI-nya juga relevan dengan skripsi saya.',
-    rating: 5,
-  },
-  {
-    name: 'Dewi Lestari',
-    university: 'UGM',
-    avatar: '👩‍🎓',
-    text: 'Bank soalnya lengkap dan tips jawabannya sangat membantu. Recommended untuk semua mahasiswa tingkat akhir!',
-    rating: 5,
-  },
-  {
-    name: 'Budi Santoso',
-    university: 'Unpad',
-    avatar: '👨‍🎓',
-    text: 'Gratis tapi kualitasnya premium. AI penguji galaknya bikin saya siap mental menghadapi dosen killer.',
-    rating: 5,
+    title: 'Pakai di SidangAI',
+    desc: 'Tempel key saat diminta di halaman Simulasi. Key hanya tersimpan di browser kamu.',
+    link: '',
   },
 ];
 
 const faqs = [
   {
     question: 'Apa itu SidangAI?',
-    answer: 'SidangAI adalah platform latihan sidang skripsi/tesis berbasis AI yang mensimulasikan berbagai karakter dosen penguji. Anda bisa berlatih menjawab pertanyaan sidang dengan fitur voice call interaktif.',
+    answer:
+      'SidangAI adalah alat latihan sidang skripsi dan tesis. AI berperan sebagai dosen penguji. Kamu menjawab lewat suara atau teks. Di akhir sesi kamu menerima evaluasi.',
   },
   {
     question: 'Apakah SidangAI gratis?',
-    answer: 'Ya, SidangAI 100% gratis! Anda hanya perlu mendaftar API key gratis dari OpenRouter untuk menggunakan fitur AI.',
+    answer:
+      'Gratis dengan API key OpenRouter kamu sendiri. SidangAI tidak memungut biaya dan tidak punya akun berbayar. Kamu memilih model gratis di OpenRouter, atau model berbayar yang memakai saldo key kamu sendiri.',
   },
   {
-    question: 'Bagaimana cara mendapatkan API Key?',
-    answer: '1. Kunjungi openrouter.ai/keys\n2. Daftar atau login dengan akun Google\n3. Klik "Create Key"\n4. Copy API key yang muncul\n5. Paste di SidangAI saat diminta',
+    question: 'Bagaimana cara mendapatkan API key?',
+    answer:
+      'Daftar di openrouter.ai, lalu buat key di halaman Keys. Langkah lengkap ada di bagian Cara Kerja di halaman ini.',
   },
   {
     question: 'Apakah data skripsi saya aman?',
-    answer: 'Ya, data Anda aman. Kami tidak menyimpan dokumen skripsi Anda di server. Semua data disimpan secara lokal di browser Anda.',
+    answer:
+      'Dokumen dan riwayat tersimpan lokal di browser kamu. Isi yang kamu kirim untuk simulasi diteruskan ke OpenRouter dengan key kamu. SidangAI tidak punya server penyimpanan.',
   },
   {
     question: 'Bidang studi apa saja yang didukung?',
-    answer: 'SidangAI mendukung 12+ bidang studi termasuk Teknik Informatika, Manajemen, Hukum, Kedokteran, Psikologi, dan lainnya.',
+    answer:
+      'Kamu bisa memilih bidang studi saat memulai simulasi, dan persona penguji bisa kamu buat sendiri. Bank soal bawaan masih kecil dan akan ditambah bertahap.',
   },
   {
     question: 'Apakah bisa latihan dengan suara?',
-    answer: 'Ya! SidangAI memiliki fitur voice call seperti Zoom. AI penguji akan berbicara dan Anda bisa menjawab dengan suara.',
+    answer:
+      'Bisa, di browser yang mendukung Web Speech API, misalnya Chrome. Kamu juga selalu bisa menjawab dengan teks.',
   },
 ];
 
-const personas = [
-  { emoji: '👨‍🏫', name: 'Prof. Dr. Hardono, M.Kom', expertise: 'Metodologi Penelitian', style: 'Tegas dan Kritis', color: 'from-red-500/20 to-orange-500/20 border-red-500/30' },
-  { emoji: '👩‍🏫', name: 'Dr. Sari Dewi, M.Pd', expertise: 'Pendidikan dan Psikologi', style: 'Ramah dan Supportif', color: 'from-green-500/20 to-emerald-500/20 border-green-500/30' },
-  { emoji: '🧑‍💼', name: 'Dr. Ir. Wijaya, M.T', expertise: 'Statistik dan Analisis Data', style: 'Detail dan Teknis', color: 'from-blue-500/20 to-cyan-500/20 border-blue-500/30' },
-  { emoji: '👩‍💼', name: 'Prof. Ratna Kusuma, Ph.D', expertise: 'Manajemen dan Bisnis', style: 'Praktis dan Aplikatif', color: 'from-purple-500/20 to-pink-500/20 border-purple-500/30' },
-  { emoji: '👨‍⚖️', name: 'Dr. Ahmad Faisal, S.H., M.H', expertise: 'Hukum dan Regulasi', style: 'Kritis dan Analitis', color: 'from-amber-500/20 to-yellow-500/20 border-amber-500/30' },
-  { emoji: '👩‍🔬', name: 'Dr. Maya Indira, M.Sc', expertise: 'Teknologi dan Inovasi', style: 'Modern dan Open-minded', color: 'from-violet-500/20 to-indigo-500/20 border-violet-500/30' },
-];
+function SimulationPreview() {
+  const examiners = DEFAULT_PERSONAS.slice(0, 3);
+  return (
+    <div className="rounded-xl border border-line bg-surface shadow-subtle" aria-label="Pratinjau antarmuka simulasi">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <span className="text-sm font-bold text-ink">
+          Sidang<span className="text-primary">AI</span>
+        </span>
+        <span className="flex items-center gap-3 text-xs text-secondary">
+          Sesi berlangsung
+          <span className="font-mono tabular-nums text-ink">12:36</span>
+          <span className="rounded-md bg-danger px-2.5 py-1 font-medium text-white">Akhiri</span>
+        </span>
+      </div>
+      <div className="grid gap-4 p-4 sm:grid-cols-[180px_1fr]">
+        <div className="space-y-2">
+          {examiners.map((persona, i) => (
+            <div
+              key={persona.id}
+              className={`rounded-[10px] border p-3 ${i === 0 ? 'border-primary bg-[#F2F7FF]' : 'border-line'}`}
+            >
+              <Monogram name={persona.name} size="sm" tone={i} />
+              <p className="mt-2 text-[13px] font-semibold leading-tight text-ink">{persona.name}</p>
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-secondary">
+                {persona.description.split('•')[0]}
+              </p>
+              {i === 0 && (
+                <div className="mt-2 flex h-4 items-center gap-[3px]" aria-hidden="true">
+                  {[10, 16, 8, 14, 6, 12, 9].map((h, j) => (
+                    <span key={j} className="w-[3px] rounded bg-primary" style={{ height: h }} />
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+          <div className="rounded-[10px] border border-line p-3">
+            <p className="text-[11px] text-muted">Tingkat Kesulitan</p>
+            <div className="mt-2 flex items-center gap-1" aria-hidden="true">
+              <span className="h-1.5 flex-1 rounded bg-primary" />
+              <span className="h-1.5 flex-1 rounded bg-primary" />
+              <span className="h-1.5 flex-1 rounded bg-primary" />
+              <span className="h-1.5 flex-1 rounded bg-line" />
+              <span className="h-1.5 flex-1 rounded bg-line" />
+            </div>
+            <p className="mt-1.5 text-right text-[11px] text-secondary">Menengah</p>
+          </div>
+        </div>
+        <div className="flex flex-col gap-4">
+          <div className="rounded-[10px] border border-line bg-paper p-4">
+            <p className="text-xs text-muted">Prof. Hardono, Ph.D.</p>
+            <p className="mt-1.5 text-lg font-medium leading-snug text-ink">
+              Jelaskan alasan pemilihan metode penelitianmu.
+            </p>
+            <div className="mt-4 flex items-center justify-between">
+              <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
+                {[8, 18, 24, 12, 20, 9, 15, 22, 11, 17, 7, 13].map((h, j) => (
+                  <span key={j} className="w-[3px] rounded bg-primary" style={{ height: h }} />
+                ))}
+              </div>
+              <span className="font-mono text-xl tabular-nums text-ink">00:42</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white">
+              <Icon name="mic" />
+            </span>
+            {[
+              { icon: 'mic-off' as const, label: 'Mute' },
+              { icon: 'pause' as const, label: 'Jeda' },
+              { icon: 'stop' as const, label: 'Selesai' },
+            ].map((control) => (
+              <span
+                key={control.label}
+                className="flex flex-col items-center gap-1 rounded-[10px] border border-line px-3 py-2 text-[11px] text-secondary"
+              >
+                <Icon name={control.icon} className="h-4 w-4" />
+                {control.label}
+              </span>
+            ))}
+          </div>
+          <div className="rounded-[10px] border border-line p-3">
+            <p className="text-[11px] text-muted">Topik Saat Ini</p>
+            <p className="mt-0.5 text-sm font-medium text-ink">Metodologi Penelitian</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SectionHeading({
+  index,
+  label,
+  note,
+}: {
+  index: string;
+  label: string;
+  note: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 border-t border-ink pt-4">
+      <span className="text-lg font-bold tabular-nums">{index}</span>
+      <h2 className="text-xs font-semibold uppercase tracking-[0.14em]">{label}</h2>
+      <p className="ml-auto text-sm text-secondary">{note}</p>
+    </div>
+  );
+}
 
 export default function HomePage() {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 -right-40 w-80 h-80 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-pulse" />
-        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-pink-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-pulse delay-1000" />
-      </div>
+    <div className="min-h-screen bg-paper text-ink">
+      <SiteHeader active="Beranda" />
 
-      <header className="relative z-10 border-b border-white/10 backdrop-blur-md bg-white/5">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <Link href="/" className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-br from-violet-500 to-purple-600 rounded-xl flex items-center justify-center text-xl">🎓</div>
-              <div>
-                <h1 className="text-xl font-bold text-white">SidangAI</h1>
-                <p className="text-xs text-purple-300">Persiapan Sidang Cerdas</p>
-              </div>
-            </Link>
-            <nav className="flex items-center gap-2">
-              <Link href="/personas" className="px-4 py-2 text-sm text-purple-200 hover:text-white hover:bg-white/10 rounded-lg transition-all">Persona</Link>
-              <Link href="/history" className="px-4 py-2 text-sm text-purple-200 hover:text-white hover:bg-white/10 rounded-lg transition-all">Riwayat</Link>
-              <Link href="/simulation" className="px-4 py-2 text-sm bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-lg hover:opacity-90 transition-all font-medium">Mulai Latihan</Link>
-            </nav>
+      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
+        {/* Hero */}
+        <section className="grid items-center gap-10 py-12 lg:grid-cols-2 lg:py-20">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-secondary">
+              Simulasi sidang skripsi dengan AI
+            </p>
+            <h1 className="mt-4 text-[42px] font-bold leading-[1.04] tracking-tight sm:text-6xl">
+              SIDANG BESOK?
+              <br />
+              UJI DIRI SEBELUM
+              <br />
+              <span className="text-primary">DIUJI DOSEN.</span>
+            </h1>
+            <p className="mt-5 max-w-md text-base leading-relaxed text-secondary">
+              Simulasikan sidang skripsi dengan AI yang bertindak sebagai dosen penguji
+              berdasarkan bidang dan gaya pertanyaan yang kamu pilih.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link
+                href="/simulation"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-ink px-6 py-3 font-medium text-white transition-colors hover:bg-black"
+              >
+                Mulai Simulasi
+                <Icon name="arrow-right" className="h-4 w-4" />
+              </Link>
+              <a
+                href="#cara-kerja"
+                className="inline-flex min-h-[48px] items-center rounded-lg border border-line bg-surface px-6 py-3 font-medium text-ink transition-colors hover:border-ink"
+              >
+                Lihat Cara Kerja
+              </a>
+            </div>
+            <ul className="mt-8 flex flex-wrap gap-x-8 gap-y-3 text-sm">
+              {[
+                { icon: 'video' as const, title: 'Realistis', desc: 'seperti sidang asli' },
+                { icon: 'users' as const, title: 'Beragam tipe', desc: 'dosen penguji' },
+                { icon: 'chart' as const, title: 'Analisis & feedback', desc: 'setelah sesi' },
+              ].map((item) => (
+                <li key={item.title} className="flex items-center gap-2.5">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-primary">
+                    <Icon name={item.icon} className="h-4 w-4" />
+                  </span>
+                  <span className="leading-tight">
+                    <span className="block font-medium">{item.title}</span>
+                    <span className="block text-xs text-secondary">{item.desc}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
-      </header>
-
-      <main className="relative z-10">
-        <section className="max-w-7xl mx-auto px-4 pt-20 pb-16 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 backdrop-blur-sm rounded-full text-amber-300 text-sm mb-6 border border-amber-500/30">
-            <span>🏆</span>
-            Platform #1 Latihan Sidang Skripsi Gratis di Indonesia
-          </div>
-          
-          <div className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 backdrop-blur-sm rounded-full text-purple-200 text-sm mb-8">
-            <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
-            Powered by AI - 100% Gratis
-          </div>
-          
-          <h1 className="text-5xl md:text-6xl font-bold text-white mb-6 leading-tight">
-            Siap Menghadapi
-            <span className="block bg-gradient-to-r from-violet-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">Sidang Skripsi?</span>
-          </h1>
-          
-          <p className="text-xl text-purple-200 max-w-2xl mx-auto mb-10">
-            Latih kemampuan presentasi dan jawab pertanyaan penguji dengan AI yang mensimulasikan berbagai karakter dosen penguji.
-          </p>
-
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/simulation" className="px-8 py-4 bg-gradient-to-r from-violet-500 to-purple-600 text-white text-lg font-semibold rounded-xl hover:opacity-90 transition-all shadow-lg shadow-purple-500/25">🚀 Mulai Simulasi Gratis</Link>
-            <Link href="/bank-soal" className="px-8 py-4 bg-white/10 backdrop-blur-sm text-white text-lg font-semibold rounded-xl hover:bg-white/20 transition-all border border-white/20">📚 Lihat Bank Soal</Link>
-          </div>
-        </section>
-
-        <section className="max-w-4xl mx-auto px-4 pb-16">
-          <div className="grid grid-cols-3 gap-4">
-            {stats.map((stat) => (
-              <div key={stat.label} className="text-center p-6 bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10">
-                <div className="text-3xl mb-2">{stat.icon}</div>
-                <div className="text-3xl font-bold text-white">{stat.value}</div>
-                <div className="text-sm text-purple-300">{stat.label}</div>
-              </div>
-            ))}
+          <div>
+            <SimulationPreview />
+            <p className="mt-3 text-right text-[11px] uppercase tracking-[0.14em] text-muted">
+              Latih. Evaluasi. Tingkatkan.
+            </p>
           </div>
         </section>
 
-        <section className="max-w-7xl mx-auto px-4 pb-20">
-          <h2 className="text-3xl font-bold text-white text-center mb-4">Fitur Lengkap untuk Persiapan Sidang</h2>
-          <p className="text-purple-300 text-center mb-12 max-w-2xl mx-auto">Semua yang kamu butuhkan untuk mempersiapkan sidang skripsi/tesis dalam satu platform</p>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        {/* Features */}
+        <section className="py-10">
+          <SectionHeading
+            index="01"
+            label="Fitur Utama"
+            note="Semua yang kamu butuhkan untuk latihan sidang, dalam satu tempat."
+          />
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {features.map((feature) => (
-              <Link key={feature.href} href={feature.href} className="group relative bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 overflow-hidden hover:border-purple-500/50 transition-all duration-300">
-                <div className={`absolute inset-0 bg-gradient-to-br ${feature.gradient} opacity-0 group-hover:opacity-10 transition-opacity`} />
-                <div className="p-6">
-                  <div className={`w-14 h-14 bg-gradient-to-br ${feature.gradient} rounded-xl flex items-center justify-center text-2xl mb-4 shadow-lg`}>{feature.icon}</div>
-                  <h3 className="text-xl font-semibold text-white mb-2 group-hover:text-purple-300 transition-colors">{feature.title}</h3>
-                  <p className="text-purple-300 text-sm leading-relaxed">{feature.description}</p>
-                </div>
-                <div className="px-6 pb-6">
-                  <span className="text-purple-400 text-sm font-medium group-hover:text-purple-300 transition-colors">Mulai →</span>
-                </div>
+              <Link
+                key={feature.title}
+                href={feature.href}
+                className="group rounded-[10px] border border-line bg-surface p-5 shadow-subtle transition-colors hover:border-primary"
+              >
+                <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                  <Icon name={feature.icon} />
+                </span>
+                <h3 className="mt-4 font-semibold">{feature.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-secondary">{feature.description}</p>
               </Link>
             ))}
           </div>
         </section>
 
-        <section id="tutorial" className="max-w-4xl mx-auto px-4 pb-20">
-          <div className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 backdrop-blur-sm rounded-3xl border border-cyan-500/30 p-8">
-            <h2 className="text-2xl font-bold text-white mb-2 flex items-center gap-3">
-              <span className="text-3xl">🔑</span>
-              Cara Mendapatkan API Key (Gratis)
-            </h2>
-            <p className="text-cyan-200 mb-6">Ikuti langkah mudah berikut untuk mendapatkan API key gratis dari OpenRouter:</p>
-            
-            <div className="space-y-4">
-              {[
-                { step: 1, title: 'Kunjungi OpenRouter', desc: 'Buka website openrouter.ai/keys di browser Anda', link: 'https://openrouter.ai/keys' },
-                { step: 2, title: 'Daftar / Login', desc: 'Klik "Sign In" dan login dengan akun Google atau GitHub Anda', link: '' },
-                { step: 3, title: 'Buat API Key', desc: 'Klik tombol "Create Key" untuk membuat API key baru', link: '' },
-                { step: 4, title: 'Copy API Key', desc: 'Salin API key yang muncul (dimulai dengan sk-or-...)', link: '' },
-                { step: 5, title: 'Gunakan di SidangAI', desc: 'Paste API key saat diminta di halaman Simulasi Sidang', link: '' },
-              ].map((item) => (
-                <div key={item.step} className="flex items-start gap-4 p-4 bg-white/5 rounded-xl border border-white/10">
-                  <div className="w-8 h-8 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0">{item.step}</div>
-                  <div>
-                    <h4 className="font-semibold text-white">{item.title}</h4>
-                    <p className="text-cyan-200 text-sm">{item.desc}</p>
-                    {item.link && <a href={item.link} target="_blank" rel="noopener noreferrer" className="text-cyan-400 text-sm hover:underline mt-1 inline-block">{item.link} →</a>}
-                  </div>
-                </div>
-              ))}
-            </div>
-            
-            <div className="mt-6 p-4 bg-green-500/10 rounded-xl border border-green-500/30">
-              <p className="text-green-300 text-sm">💡 <strong>Tips:</strong> OpenRouter menyediakan kredit gratis untuk pengguna baru. Gunakan model gratis seperti Gemini 2.0 Flash atau DeepSeek untuk latihan tanpa biaya!</p>
-            </div>
-          </div>
-        </section>
-
-        <section className="max-w-7xl mx-auto px-4 pb-20">
-          <h2 className="text-3xl font-bold text-white text-center mb-4">Kata Mereka yang Sudah Mencoba</h2>
-          <p className="text-purple-300 text-center mb-12 max-w-2xl mx-auto">Ribuan mahasiswa sudah terbantu mempersiapkan sidang dengan SidangAI</p>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {testimonials.map((testimonial, i) => (
-              <div key={i} className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6">
-                <div className="flex items-center gap-3 mb-4">
-                  <span className="text-4xl">{testimonial.avatar}</span>
-                  <div>
-                    <h4 className="font-semibold text-white">{testimonial.name}</h4>
-                    <p className="text-purple-400 text-xs">{testimonial.university}</p>
-                  </div>
-                </div>
-                <div className="flex gap-1 mb-3">
-                  {[...Array(testimonial.rating)].map((_, j) => (<span key={j} className="text-yellow-400">⭐</span>))}
-                </div>
-                <p className="text-purple-200 text-sm leading-relaxed">&quot;{testimonial.text}&quot;</p>
+        {/* Honest facts, replaces invented statistics */}
+        <section className="py-10">
+          <SectionHeading
+            index="02"
+            label="Cara SidangAI Bekerja"
+            note="Tanpa akun, tanpa server penyimpanan. Key dan data milikmu."
+          />
+          <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line lg:grid-cols-4">
+            {honestFacts.map((fact) => (
+              <div key={fact.value} className="bg-surface p-6 text-center">
+                <p className="text-2xl font-bold tracking-tight sm:text-3xl">{fact.value}</p>
+                <p className="mt-1 text-sm text-secondary">{fact.label}</p>
               </div>
             ))}
           </div>
         </section>
 
-        <section className="max-w-7xl mx-auto px-4 pb-20">
-          <div className="bg-white/5 backdrop-blur-sm rounded-3xl border border-white/10 p-8 md:p-12">
-            <h2 className="text-3xl font-bold text-white mb-4 text-center">Pilih Dosen Penguji</h2>
-            <p className="text-purple-300 mb-8 text-center max-w-2xl mx-auto">Latihan dengan berbagai karakter dosen penguji yang memiliki keahlian dan gaya berbeda</p>
-            
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {personas.map((persona) => (
-                <div key={persona.name} className={`p-4 bg-gradient-to-br ${persona.color} rounded-xl border`}>
-                  <div className="flex items-start gap-3">
-                    <span className="text-4xl">{persona.emoji}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-white text-sm">{persona.name}</div>
-                      <div className="text-xs text-purple-300 mt-1">🎯 {persona.expertise}</div>
-                      <div className="text-xs text-purple-400 mt-0.5">💬 {persona.style}</div>
-                    </div>
+        {/* Examiners */}
+        <section className="py-10">
+          <SectionHeading
+            index="03"
+            label="Pilih Dosen Penguji"
+            note="Berbagai karakter penguji untuk pengalaman yang lebih realistis."
+          />
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {DEFAULT_PERSONAS.slice(0, 4).map((persona, i) => {
+              const [field, ...traits] = persona.description.split('•').map((s) => s.trim());
+              return (
+                <Link
+                  key={persona.id}
+                  href="/simulation"
+                  className="group rounded-[10px] border border-line bg-surface p-5 shadow-subtle transition-colors hover:border-primary"
+                >
+                  <Monogram name={persona.name} size="lg" tone={i} />
+                  <h3 className="mt-3 font-semibold leading-snug">{persona.name}</h3>
+                  <p className="mt-0.5 text-sm text-secondary">{field}</p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {traits.slice(0, 2).map((trait) => (
+                      <span
+                        key={trait}
+                        className="rounded-md border border-line px-2 py-0.5 text-[11px] text-secondary"
+                      >
+                        {trait}
+                      </span>
+                    ))}
                   </div>
-                </div>
-              ))}
-            </div>
-            
-            <div className="text-center mt-8">
-              <Link href="/simulation" className="inline-block px-6 py-3 bg-gradient-to-r from-violet-500 to-purple-600 text-white font-semibold rounded-xl hover:opacity-90 transition-all">Mulai Latihan dengan Dosen Pilihan →</Link>
-            </div>
+                  <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-primary">
+                    Latihan
+                    <Icon name="arrow-right" className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         </section>
 
-        <section id="faq" className="max-w-4xl mx-auto px-4 pb-20">
-          <h2 className="text-3xl font-bold text-white text-center mb-4">Pertanyaan yang Sering Diajukan</h2>
-          <p className="text-purple-300 text-center mb-12">Temukan jawaban untuk pertanyaan umum tentang SidangAI</p>
-          
-          <div className="space-y-4">
+        {/* How it works / API key */}
+        <section id="cara-kerja" className="scroll-mt-24 py-10">
+          <SectionHeading
+            index="04"
+            label="Cara Kerja"
+            note="Satu key OpenRouter gratis. Lima langkah, sekali saja."
+          />
+          <ol className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            {apiKeySteps.map((step, i) => (
+              <li key={step.title} className="rounded-[10px] border border-line bg-surface p-5">
+                <span className="text-sm font-bold tabular-nums text-primary">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <h3 className="mt-2 font-semibold">{step.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-secondary">{step.desc}</p>
+                {step.link && (
+                  <a
+                    href={step.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                  >
+                    openrouter.ai/keys
+                    <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-4 text-sm text-secondary">
+            Pilih model gratis di halaman Simulasi agar latihan tidak memakai saldo. Daftar model
+            gratis diperbarui langsung dari katalog OpenRouter.
+          </p>
+        </section>
+
+        {/* FAQ */}
+        <section id="faq" className="scroll-mt-24 py-10">
+          <SectionHeading index="05" label="FAQ" note="Pertanyaan yang sering ditanyakan." />
+          <div className="mt-6 divide-y divide-line rounded-[10px] border border-line bg-surface">
             {faqs.map((faq, i) => (
-              <div key={i} className="bg-white/5 backdrop-blur-sm rounded-xl border border-white/10 overflow-hidden">
-                <button onClick={() => setOpenFaq(openFaq === i ? null : i)} className="w-full px-6 py-4 flex items-center justify-between text-left">
-                  <span className="font-semibold text-white">{faq.question}</span>
-                  <span className={`text-purple-400 transition-transform ${openFaq === i ? 'rotate-180' : ''}`}>▼</span>
+              <div key={faq.question}>
+                <button
+                  onClick={() => setOpenFaq(openFaq === i ? null : i)}
+                  aria-expanded={openFaq === i}
+                  className="flex min-h-[52px] w-full items-center justify-between gap-4 px-5 py-4 text-left font-medium"
+                >
+                  {faq.question}
+                  <span className="text-muted" aria-hidden="true">
+                    {openFaq === i ? '−' : '+'}
+                  </span>
                 </button>
-                {openFaq === i && <div className="px-6 pb-4"><p className="text-purple-200 text-sm whitespace-pre-line">{faq.answer}</p></div>}
+                {openFaq === i && (
+                  <p className="px-5 pb-5 text-sm leading-relaxed text-secondary">{faq.answer}</p>
+                )}
               </div>
             ))}
           </div>
         </section>
 
-        <section className="max-w-4xl mx-auto px-4 pb-20 text-center">
-          <div className="bg-gradient-to-r from-violet-500/20 to-purple-600/20 backdrop-blur-sm rounded-3xl border border-purple-500/30 p-12">
-            <h2 className="text-3xl font-bold text-white mb-4">Siap Latihan Sidang?</h2>
-            <p className="text-purple-200 mb-8 max-w-xl mx-auto">Mulai sekarang dan tingkatkan kepercayaan diri kamu untuk menghadapi sidang skripsi/tesis.</p>
-            <Link href="/simulation" className="inline-block px-8 py-4 bg-gradient-to-r from-violet-500 to-purple-600 text-white text-lg font-semibold rounded-xl hover:opacity-90 transition-all shadow-lg shadow-purple-500/25">Mulai Simulasi Sekarang →</Link>
+        {/* CTA */}
+        <section className="py-10 pb-16">
+          <div className="flex flex-col items-start justify-between gap-6 rounded-xl bg-ink px-6 py-10 text-white sm:px-10 lg:flex-row lg:items-center">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/60">
+                Jangan tunggu hari sidang.
+              </p>
+              <h2 className="mt-3 max-w-xl text-2xl font-bold leading-snug sm:text-3xl">
+                Latihan sekarang, versi terbaik dari dirimu sudah menunggu.
+              </h2>
+            </div>
+            <div className="shrink-0 text-center">
+              <Link
+                href="/simulation"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-primary px-6 py-3 font-medium text-white transition-colors hover:bg-primary-hover"
+              >
+                Mulai Simulasi
+                <Icon name="arrow-right" className="h-4 w-4" />
+              </Link>
+              <p className="mt-2 text-xs text-white/60">Gratis dengan API key kamu sendiri.</p>
+            </div>
           </div>
         </section>
       </main>
 
-      <footer className="relative z-10 border-t border-white/10 bg-black/30 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
-            <div className="md:col-span-1">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 bg-gradient-to-br from-violet-500 to-purple-600 rounded-xl flex items-center justify-center text-xl">🎓</div>
-                <span className="text-white font-bold text-xl">SidangAI</span>
-              </div>
-              <p className="text-purple-300 text-sm mb-4">Platform #1 Latihan Sidang Skripsi Gratis di Indonesia</p>
-            </div>
-            
-            <div>
-              <h4 className="font-semibold text-white mb-4">Fitur</h4>
-              <div className="space-y-2">
-                <Link href="/simulation" className="block text-purple-300 text-sm hover:text-white transition-colors">Simulasi Sidang</Link>
-                <Link href="/review" className="block text-purple-300 text-sm hover:text-white transition-colors">Review Dokumen</Link>
-                <Link href="/bank-soal" className="block text-purple-300 text-sm hover:text-white transition-colors">Bank Soal</Link>
-                <Link href="/history" className="block text-purple-300 text-sm hover:text-white transition-colors">Riwayat</Link>
-              </div>
-            </div>
-            
-            <div>
-              <h4 className="font-semibold text-white mb-4">Bantuan</h4>
-              <div className="space-y-2">
-                <a href="#tutorial" className="block text-purple-300 text-sm hover:text-white transition-colors">Cara Dapat API Key</a>
-                <a href="#faq" className="block text-purple-300 text-sm hover:text-white transition-colors">FAQ</a>
-                <Link href="/personas" className="block text-purple-300 text-sm hover:text-white transition-colors">Kelola Persona</Link>
-              </div>
-            </div>
-            
-            <div>
-              <h4 className="font-semibold text-white mb-4">Legal</h4>
-              <div className="space-y-2">
-                <Link href="/privacy" className="block text-purple-300 text-sm hover:text-white transition-colors">Kebijakan Privasi</Link>
-                <Link href="/terms" className="block text-purple-300 text-sm hover:text-white transition-colors">Syarat dan Ketentuan</Link>
-              </div>
-            </div>
-          </div>
-          
-          <div className="border-t border-white/10 pt-8 flex flex-col md:flex-row items-center justify-between gap-4">
-            <p className="text-purple-400 text-sm">© 2025 SidangAI. All rights reserved. Developed by <a href="https://meowlabs.id" target="_blank" rel="noopener noreferrer" className="text-purple-300 hover:text-white">Meowlabs.id</a></p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

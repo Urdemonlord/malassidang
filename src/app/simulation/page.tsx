@@ -3,50 +3,52 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useApp } from '@/lib/context';
-import { DEFAULT_PERSONAS, AVAILABLE_MODELS } from '@/lib/config';
+import { DEFAULT_PERSONAS } from '@/lib/config';
 import { FIELDS_OF_STUDY } from '@/lib/types';
 import type { ExaminerPersona, Message, SimulationSession, SessionFeedback } from '@/lib/types';
 import { validateThesisInput } from '@/lib/validation';
 import { sendMessage, generateInitialPrompt, generateFeedbackPrompt } from '@/lib/openrouter';
 import { extractTextFromFile } from '@/lib/document';
 import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
+import { Icon, Logo, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
 
+const STAGES = ['Pembukaan', 'Pemaparan Penelitian', 'Sesi Tanya Jawab', 'Kesimpulan'];
+
 export default function SimulationPage() {
-  const { state, selectPersona, addMessage, selectModel, setLoading, setError, startSession, endSession } = useApp();
-  
+  const { state, selectPersona, addMessage, selectModel, setLoading, setError, startSession, endSession, availableModels } = useApp();
+
   const [step, setStep] = useState<SimulationStep>('persona');
   const [apiKey, setApiKey] = useState('');
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
-  
+
   const [thesisTitle, setThesisTitle] = useState('');
   const [thesisAbstract, setThesisAbstract] = useState('');
   const [thesisFullContent, setThesisFullContent] = useState('');
   const [fieldOfStudy, setFieldOfStudy] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
-  
+
   const [inputMessage, setInputMessage] = useState('');
   const [sessionTime, setSessionTime] = useState(0);
+  const [answerTime, setAnswerTime] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  
+
   const [feedback, setFeedback] = useState<SessionFeedback | null>(null);
+  const [evaluationFailed, setEvaluationFailed] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [isExtracting, setIsExtracting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
-  // Dynamic model fetching
-  const [dynamicModels, setDynamicModels] = useState<{ id: string; name: string; isFree: boolean }[]>([]);
-  const [isLoadingModels, setIsLoadingModels] = useState(false);
-  const [showAllModels, setShowAllModels] = useState(false);
-  
-  // Voice/Zoom-like features
+
   const [voiceSupport, setVoiceSupport] = useState({ tts: false, stt: false });
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
+  const [rightTab, setRightTab] = useState<'transkrip' | 'catatan'>('transkrip');
+  const [notes, setNotes] = useState('');
 
   useEffect(() => {
     const savedKey = localStorage.getItem('openrouter-api-key');
@@ -54,51 +56,35 @@ export default function SimulationPage() {
     setVoiceSupport(isVoiceSupported());
   }, []);
 
-  // Fetch models from OpenRouter API
-  const fetchOpenRouterModels = async () => {
-    if (!apiKey) return;
-    setIsLoadingModels(true);
-    try {
-      const res = await fetch('https://openrouter.ai/api/v1/models', {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const allModels = data.data.map((m: { id: string; name?: string; pricing?: { prompt: string; completion: string } }) => ({
-          id: m.id,
-          name: m.name || m.id,
-          isFree: m.pricing?.prompt === '0' && m.pricing?.completion === '0',
-        }));
-        // Sort: free models first, then by name
-        allModels.sort((a: { isFree: boolean; name: string }, b: { isFree: boolean; name: string }) => {
-          if (a.isFree && !b.isFree) return -1;
-          if (!a.isFree && b.isFree) return 1;
-          return a.name.localeCompare(b.name);
-        });
-        setDynamicModels(allModels);
-        setShowAllModels(true);
-      }
-    } catch (e) {
-      console.error('Failed to fetch models:', e);
-    }
-    setIsLoadingModels(false);
-  };
-
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [state.messages]);
 
   useEffect(() => {
-    if (step === 'chat') {
-      timerRef.current = setInterval(() => setSessionTime((t) => t + 1), 1000);
+    if (step === 'chat' && !isPaused) {
+      timerRef.current = setInterval(() => {
+        setSessionTime((t) => t + 1);
+        setAnswerTime((t) => t + 1);
+      }, 1000);
     }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [step]);
+  }, [step, isPaused]);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const speak = async (text: string) => {
+    if (isMuted) return;
+    setIsSpeaking(true);
+    try {
+      await speakIndonesian(text);
+    } catch (e) {
+      console.error('TTS error:', e);
+    }
+    setIsSpeaking(false);
   };
 
   const handleSelectPersona = (persona: ExaminerPersona) => {
@@ -118,32 +104,27 @@ export default function SimulationPage() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    
+
     setIsExtracting(true);
     setError(null);
-    
+
     try {
       const text = await extractTextFromFile(file);
       setUploadedFileName(file.name);
-      
-      // Store full content for AI context
       setThesisFullContent(text);
-      
-      // Try to extract title from first line
-      const lines = text.split('\n').filter(l => l.trim());
+
+      const lines = text.split('\n').filter((l) => l.trim());
       if (lines.length > 0 && !thesisTitle) {
         const potentialTitle = lines[0].trim();
         if (potentialTitle.length < 200) {
           setThesisTitle(potentialTitle);
         }
       }
-      
-      // Extract abstract section for preview
+
       const lowerText = text.toLowerCase();
       const abstrakIndex = lowerText.indexOf('abstrak');
       if (abstrakIndex !== -1) {
-        const abstrakText = text.slice(abstrakIndex, abstrakIndex + 2000);
-        setThesisAbstract(abstrakText);
+        setThesisAbstract(text.slice(abstrakIndex, abstrakIndex + 2000));
       } else {
         setThesisAbstract(text.slice(0, 2000));
       }
@@ -153,7 +134,6 @@ export default function SimulationPage() {
       setIsExtracting(false);
     }
   };
-
 
   const handleStartSimulation = async () => {
     const validation = validateThesisInput({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy });
@@ -175,27 +155,19 @@ export default function SimulationPage() {
       createdAt: new Date().toISOString(),
     };
     startSession(session);
+    setSessionTime(0);
+    setAnswerTime(0);
     setStep('chat');
 
     setLoading(true);
     try {
-      // Use full content if available, otherwise use abstract
       const contentForAI = thesisFullContent || thesisAbstract;
       const initialPrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
       const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
-      
-      // Auto-speak AI response with Google TTS (Indonesian)
-      if (!isMuted) {
-        setIsSpeaking(true);
-        try {
-          await speakIndonesian(response);
-        } catch (e) {
-          console.error('TTS error:', e);
-        }
-        setIsSpeaking(false);
-      }
+      setAnswerTime(0);
+      await speak(response);
     } catch (error) {
       setError((error as { message: string }).message);
     } finally {
@@ -203,27 +175,20 @@ export default function SimulationPage() {
     }
   };
 
-  const handleSendMessage = async () => {
-    if (!inputMessage.trim() || !state.currentPersona || state.isLoading) return;
-    const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: inputMessage.trim(), timestamp: new Date().toISOString() };
+  const handleSendMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? inputMessage).trim();
+    if (!text || !state.currentPersona || state.isLoading) return;
+    const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: text, timestamp: new Date().toISOString() };
     addMessage(userMsg);
     setInputMessage('');
+    setTranscript('');
 
     setLoading(true);
     try {
       const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
-      
-      // Auto-speak AI response with Google TTS (Indonesian)
-      if (!isMuted) {
-        setIsSpeaking(true);
-        try {
-          await speakIndonesian(response);
-        } catch (e) {
-          console.error('TTS error:', e);
-        }
-        setIsSpeaking(false);
-      }
+      setAnswerTime(0);
+      await speak(response);
     } catch (error) {
       setError((error as { message: string }).message);
     } finally {
@@ -233,7 +198,10 @@ export default function SimulationPage() {
 
   const handleEndSession = async () => {
     if (timerRef.current) clearInterval(timerRef.current);
+    stopAudio();
+    setIsSpeaking(false);
     setLoading(true);
+    setEvaluationFailed(false);
     try {
       const feedbackPrompt = generateFeedbackPrompt(state.messages);
       const feedbackResponse = await sendMessage(
@@ -242,223 +210,186 @@ export default function SimulationPage() {
         state.selectedModel, apiKey
       );
       const jsonMatch = feedbackResponse.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        // Clean the JSON string - remove control characters that break JSON parsing
-        const cleanedJson = jsonMatch[0]
-          .replace(/[\x00-\x1F\x7F]/g, ' ') // Replace control characters with space
-          .replace(/\n/g, ' ')              // Replace newlines
-          .replace(/\r/g, ' ')              // Replace carriage returns
-          .replace(/\t/g, ' ')              // Replace tabs
-          .replace(/\s+/g, ' ')             // Collapse multiple spaces
-          .trim();
-        
-        try {
-          const parsedFeedback = JSON.parse(cleanedJson) as SessionFeedback;
-          setFeedback(parsedFeedback);
-          endSession(parsedFeedback);
-        } catch (parseError) {
-          console.error('JSON parse error:', parseError);
-          // Fallback: create default feedback
-          const defaultFeedback: SessionFeedback = {
-            overallScore: 70,
-            strengths: ['Mampu menjawab pertanyaan dasar', 'Menunjukkan pemahaman terhadap topik'],
-            improvements: ['Perlu memperdalam pemahaman metodologi', 'Tingkatkan kepercayaan diri saat menjawab'],
-            summary: 'Sesi sidang telah selesai. Secara umum performa cukup baik dengan beberapa area yang perlu ditingkatkan.'
-          };
-          setFeedback(defaultFeedback);
-          endSession(defaultFeedback);
-        }
-      } else {
-        // No JSON found, use default feedback
-        const defaultFeedback: SessionFeedback = {
-          overallScore: 70,
-          strengths: ['Mampu menjawab pertanyaan dasar', 'Menunjukkan pemahaman terhadap topik'],
-          improvements: ['Perlu memperdalam pemahaman metodologi', 'Tingkatkan kepercayaan diri saat menjawab'],
-          summary: 'Sesi sidang telah selesai. Secara umum performa cukup baik dengan beberapa area yang perlu ditingkatkan.'
-        };
-        setFeedback(defaultFeedback);
-        endSession(defaultFeedback);
+      if (!jsonMatch) throw new Error('Respons evaluasi tidak berisi JSON');
+      const cleanedJson = jsonMatch[0]
+        .replace(/[\x00-\x1F\x7F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const parsedFeedback = JSON.parse(cleanedJson) as SessionFeedback;
+      if (typeof parsedFeedback.overallScore !== 'number') {
+        throw new Error('Respons evaluasi tidak berisi skor');
       }
+      setFeedback(parsedFeedback);
+      endSession(parsedFeedback);
     } catch (error) {
       console.error('Failed to generate feedback:', error);
-      // Even on error, show feedback page with default values
-      const defaultFeedback: SessionFeedback = {
-        overallScore: 65,
-        strengths: ['Berpartisipasi dalam sesi sidang'],
-        improvements: ['Coba lagi untuk hasil yang lebih baik'],
-        summary: 'Sesi sidang telah selesai.'
+      // No silent fallback score. The user sees that evaluation failed
+      // and can retry. The session is saved without a score.
+      const failedFeedback: SessionFeedback = {
+        overallScore: 0,
+        strengths: [],
+        improvements: [],
+        summary: 'Evaluasi gagal dibuat. Skor tidak tersedia untuk sesi ini.',
+        evaluationFailed: true,
       };
-      setFeedback(defaultFeedback);
+      setFeedback(null);
+      setEvaluationFailed(true);
+      endSession(failedFeedback);
     } finally {
       setLoading(false);
       setStep('feedback');
     }
   };
 
-  // Step 1: Persona Selection
-  if (step === 'persona') {
-    const allPersonas = [...DEFAULT_PERSONAS, ...state.personas.filter((p) => p.isCustom)];
-    
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-pulse" />
+  const allPersonas = [...DEFAULT_PERSONAS, ...state.personas.filter((p) => p.isCustom)];
+  const freeModels = availableModels.filter((m) => m.isFree);
+  const paidModels = availableModels.filter((m) => !m.isFree);
+  const assistantMessages = state.messages.filter((m) => m.role === 'assistant');
+  const userAnswers = Math.max(0, state.messages.filter((m) => m.role === 'user').length - 1);
+  const currentQuestion = assistantMessages[assistantMessages.length - 1]?.content;
+
+  const modelSelect = (
+    <div className="rounded-[10px] border border-line bg-surface p-5">
+      <label htmlFor="model-select" className="text-sm font-medium text-ink">Model AI</label>
+      <select
+        id="model-select"
+        value={state.selectedModel}
+        onChange={(e) => selectModel(e.target.value)}
+        className="mt-2 w-full rounded-lg border border-line bg-surface px-4 py-3 text-ink focus:border-primary focus:outline-none"
+      >
+        <optgroup label="Model Gratis">
+          {freeModels.map((model) => (
+            <option key={model.id} value={model.id}>{model.name}</option>
+          ))}
+        </optgroup>
+        {paidModels.length > 0 && (
+          <optgroup label="Model Berbayar (saldo key kamu)">
+            {paidModels.map((model) => (
+              <option key={model.id} value={model.id}>{model.name}</option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      <p className="mt-2 text-xs text-secondary">
+        Daftar model gratis diperbarui dari katalog OpenRouter. Model berbayar memakai saldo API
+        key kamu sendiri.
+      </p>
+    </div>
+  );
+
+  const apiKeyModal = showApiKeyInput && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Masukkan API key">
+      <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6 shadow-subtle">
+        <h3 className="flex items-center gap-2 text-lg font-semibold text-ink">
+          <Icon name="key" className="h-5 w-5 text-primary" />
+          Masukkan API Key
+        </h3>
+        <p className="mt-2 text-sm text-secondary">
+          SidangAI gratis dengan API key OpenRouter kamu sendiri. Buat key di{' '}
+          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">
+            openrouter.ai/keys
+          </a>
+          . Key hanya tersimpan di browser ini.
+        </p>
+        <input
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder="sk-or-..."
+          aria-label="API key OpenRouter"
+          className="mt-4 w-full rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none"
+        />
+        <div className="mt-5 flex justify-end gap-3">
+          <button onClick={() => setShowApiKeyInput(false)} className="min-h-[44px] px-4 py-2 text-secondary hover:text-ink">
+            Batal
+          </button>
+          <button
+            onClick={handleSaveApiKey}
+            disabled={!apiKey.trim()}
+            className="min-h-[44px] rounded-lg bg-primary px-6 py-2 font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+          >
+            Simpan
+          </button>
         </div>
+      </div>
+    </div>
+  );
 
-        <header className="relative z-10 border-b border-white/10 backdrop-blur-md bg-white/5">
-          <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-            <Link href="/" className="text-purple-300 hover:text-white transition-colors">← Kembali</Link>
-            <h1 className="text-xl font-bold text-white">Simulasi Sidang</h1>
-          </div>
-        </header>
+  // Step 1: Persona selection
+  if (step === 'persona') {
+    return (
+      <div className="min-h-screen bg-paper text-ink">
+        <SiteHeader active="Simulasi" />
+        <main className="mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-10">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-secondary">Simulasi Sidang</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Pilih Tipe Penguji</h1>
+          <p className="mt-2 text-secondary">Pilih karakter dosen penguji untuk simulasi sidang.</p>
 
-        <main className="relative z-10 max-w-4xl mx-auto px-4 py-8">
-          <div className="text-center mb-8">
-            <h2 className="text-3xl font-bold text-white mb-2">Pilih Tipe Penguji</h2>
-            <p className="text-purple-300">Pilih karakter dosen penguji untuk simulasi sidang</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-            {allPersonas.map((persona) => (
+          <div className="mt-8 grid gap-4 md:grid-cols-2">
+            {allPersonas.map((persona, i) => (
               <button
                 key={persona.id}
                 onClick={() => handleSelectPersona(persona)}
-                className={`p-6 rounded-2xl text-left transition-all duration-300 border ${
+                className={`rounded-[10px] border bg-surface p-5 text-left shadow-subtle transition-colors ${
                   state.currentPersona?.id === persona.id
-                    ? 'bg-purple-500/20 border-purple-500'
-                    : 'bg-white/5 border-white/10 hover:border-purple-500/50 hover:bg-white/10'
+                    ? 'border-primary bg-[#F2F7FF]'
+                    : 'border-line hover:border-primary'
                 }`}
               >
-                <div className="flex items-center gap-4">
-                  <span className="text-5xl">{persona.avatar}</span>
-                  <div>
-                    <h3 className="font-semibold text-white text-lg">{persona.name}</h3>
-                    <p className="text-sm text-purple-300">{persona.description}</p>
+                <span className="flex items-center gap-4">
+                  <Monogram name={persona.name} size="lg" tone={i} />
+                  <span>
+                    <span className="block font-semibold">{persona.name}</span>
+                    <span className="mt-0.5 block text-sm text-secondary">{persona.description}</span>
                     {persona.isCustom && (
-                      <span className="text-xs bg-purple-500/30 text-purple-200 px-2 py-0.5 rounded mt-2 inline-block">Custom</span>
+                      <span className="mt-2 inline-block rounded-md border border-line px-2 py-0.5 text-[11px] text-secondary">
+                        Custom
+                      </span>
                     )}
-                  </div>
-                </div>
+                  </span>
+                </span>
               </button>
             ))}
           </div>
 
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6">
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-sm font-medium text-purple-200">Model AI</label>
-              {apiKey && (
-                <button
-                  onClick={fetchOpenRouterModels}
-                  disabled={isLoadingModels}
-                  className="text-xs px-3 py-1 bg-purple-500/20 text-purple-300 rounded-lg hover:bg-purple-500/30 disabled:opacity-50"
-                >
-                  {isLoadingModels ? '🔄 Loading...' : '🔄 Fetch All Models'}
-                </button>
-              )}
-            </div>
-            <select
-              value={state.selectedModel}
-              onChange={(e) => selectModel(e.target.value)}
-              className="w-full px-4 py-3 bg-slate-800 border border-white/20 rounded-xl text-white focus:border-purple-500 focus:outline-none"
-            >
-              {showAllModels && dynamicModels.length > 0 ? (
-                <>
-                  <optgroup label="🆓 Model Gratis" className="bg-slate-800 text-white">
-                    {dynamicModels.filter((m) => m.isFree).map((model) => (
-                      <option key={model.id} value={model.id} className="bg-slate-800 text-white">{model.name}</option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="💎 Model Berbayar" className="bg-slate-800 text-white">
-                    {dynamicModels.filter((m) => !m.isFree).map((model) => (
-                      <option key={model.id} value={model.id} className="bg-slate-800 text-white">{model.name}</option>
-                    ))}
-                  </optgroup>
-                </>
-              ) : (
-                <>
-                  <optgroup label="🆓 Model Gratis" className="bg-slate-800 text-white">
-                    {AVAILABLE_MODELS.filter((m) => m.isFree).map((model) => (
-                      <option key={model.id} value={model.id} className="bg-slate-800 text-white">{model.name}</option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="💎 Model Berbayar" className="bg-slate-800 text-white">
-                    {AVAILABLE_MODELS.filter((m) => !m.isFree).map((model) => (
-                      <option key={model.id} value={model.id} className="bg-slate-800 text-white">{model.name}</option>
-                    ))}
-                  </optgroup>
-                </>
-              )}
-            </select>
-            {showAllModels && dynamicModels.length > 0 && (
-              <p className="text-xs text-purple-400 mt-2">
-                ✅ {dynamicModels.filter(m => m.isFree).length} model gratis, {dynamicModels.filter(m => !m.isFree).length} model berbayar tersedia
-              </p>
-            )}
-          </div>
+          <div className="mt-6">{modelSelect}</div>
+          <p className="mt-4 text-sm text-secondary">
+            Mau penguji dengan karakter sendiri?{' '}
+            <Link href="/personas" className="font-medium text-primary hover:underline">
+              Buat persona custom
+            </Link>
+            .
+          </p>
         </main>
-
-        {showApiKeyInput && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-slate-900 border border-white/20 rounded-2xl p-6 max-w-md w-full">
-              <h3 className="text-xl font-semibold text-white mb-4">🔑 Masukkan API Key</h3>
-              <p className="text-sm text-purple-300 mb-4">
-                Dapatkan API key gratis dari{' '}
-                <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:underline">
-                  openrouter.ai/keys
-                </a>
-              </p>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="sk-or-..."
-                className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-white/50 mb-4 focus:border-purple-500 focus:outline-none"
-              />
-              <div className="flex gap-3 justify-end">
-                <button onClick={() => setShowApiKeyInput(false)} className="px-4 py-2 text-purple-300 hover:text-white transition-colors">
-                  Batal
-                </button>
-                <button onClick={handleSaveApiKey} disabled={!apiKey.trim()} className="px-6 py-2 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl disabled:opacity-50">
-                  Simpan
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <SiteFooter />
+        {apiKeyModal}
       </div>
     );
   }
 
-
-  // Step 2: Thesis Input
+  // Step 2: Thesis input
   if (step === 'thesis') {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-violet-500 rounded-full mix-blend-multiply filter blur-3xl opacity-15 animate-pulse" />
-          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-        </div>
+      <div className="min-h-screen bg-paper text-ink">
+        <SiteHeader active="Simulasi" />
+        <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+          <button onClick={() => setStep('persona')} className="inline-flex min-h-[44px] items-center gap-2 text-sm text-secondary hover:text-ink">
+            <Icon name="arrow-left" className="h-4 w-4" />
+            Kembali
+          </button>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight">Input Data Skripsi/Tesis</h1>
 
-        <header className="relative z-10 border-b border-white/10 backdrop-blur-md bg-white/5">
-          <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-            <button onClick={() => setStep('persona')} className="text-purple-300 hover:text-white">← Kembali</button>
-            <h1 className="text-xl font-bold text-white">Input Data Skripsi/Tesis</h1>
-          </div>
-        </header>
-
-        <main className="relative z-10 max-w-2xl mx-auto px-4 py-8">
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6">
-            <div className="flex items-center gap-4 mb-6 p-4 bg-purple-500/10 rounded-xl border border-purple-500/30">
-              <span className="text-4xl">{state.currentPersona?.avatar}</span>
+          <div className="mt-8 rounded-[10px] border border-line bg-surface p-6 shadow-subtle">
+            <div className="mb-6 flex items-center gap-4 rounded-[10px] border border-line bg-paper p-4">
+              <Monogram name={state.currentPersona?.name || '?'} size="lg" />
               <div>
-                <p className="font-semibold text-white">{state.currentPersona?.name}</p>
-                <p className="text-sm text-purple-300">{state.currentPersona?.description}</p>
+                <p className="font-semibold">{state.currentPersona?.name}</p>
+                <p className="text-sm text-secondary">{state.currentPersona?.description}</p>
               </div>
             </div>
 
             <div className="space-y-5">
-              {/* Upload Section */}
-              <div className="p-4 bg-white/5 rounded-xl border border-dashed border-white/20">
+              <div className="rounded-[10px] border border-dashed border-line p-4">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -470,88 +401,98 @@ export default function SimulationPage() {
                   <button
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isExtracting}
-                    className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-xl hover:opacity-90 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 font-medium transition-colors hover:border-primary disabled:opacity-50"
                   >
-                    {isExtracting ? '🔄 Mengekstrak...' : '📁 Upload Dokumen Skripsi (PDF/DOCX/TXT)'}
+                    <Icon name="upload" className="h-4 w-4 text-primary" />
+                    {isExtracting ? 'Mengekstrak...' : 'Upload Dokumen Skripsi (PDF/DOCX/TXT)'}
                   </button>
                   {uploadedFileName && (
-                    <div className="mt-2">
-                      <p className="text-sm text-green-400">✅ {uploadedFileName}</p>
+                    <div className="mt-3">
+                      <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-success">
+                        <Icon name="check" className="h-4 w-4" />
+                        {uploadedFileName}
+                      </p>
                       {thesisFullContent && (
-                        <p className="text-xs text-cyan-400 mt-1">
-                          📄 {Math.round(thesisFullContent.length / 1000)}K karakter akan dikirim ke AI penguji
+                        <p className="mt-1 text-xs text-secondary">
+                          {Math.round(thesisFullContent.length / 1000)}K karakter akan dikirim ke AI penguji
                         </p>
                       )}
                     </div>
                   )}
-                  <p className="mt-2 text-xs text-purple-400">
-                    Upload file untuk mengirim seluruh isi skripsi ke AI penguji (metodologi, hasil, kesimpulan, dll)
+                  <p className="mt-2 text-xs text-secondary">
+                    Upload file untuk mengirim isi skripsi ke AI penguji. File dibaca di browser kamu.
                   </p>
                 </div>
               </div>
 
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/10"></div>
-                </div>
-                <div className="relative flex justify-center text-sm">
-                  <span className="px-2 bg-transparent text-purple-400">atau isi manual</span>
-                </div>
+              <div className="flex items-center gap-4" aria-hidden="true">
+                <span className="h-px flex-1 bg-line" />
+                <span className="text-sm text-muted">atau isi manual</span>
+                <span className="h-px flex-1 bg-line" />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-purple-200 mb-2">Judul Skripsi/Tesis *</label>
+                <label htmlFor="thesis-title" className="mb-2 block text-sm font-medium">Judul Skripsi/Tesis *</label>
                 <input
+                  id="thesis-title"
                   type="text"
                   value={thesisTitle}
                   onChange={(e) => setThesisTitle(e.target.value)}
-                  className={`w-full px-4 py-3 bg-white/10 border rounded-xl text-white placeholder-white/50 focus:outline-none ${formErrors.title ? 'border-red-500' : 'border-white/20 focus:border-purple-500'}`}
+                  className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.title ? 'border-danger' : 'border-line focus:border-primary'}`}
                   placeholder="Masukkan judul penelitian Anda"
                 />
-                {formErrors.title && <p className="text-sm text-red-400 mt-1">{formErrors.title}</p>}
+                {formErrors.title && <p className="mt-1 text-sm text-danger">{formErrors.title}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-purple-200 mb-2">Bidang Studi *</label>
+                <label htmlFor="field-of-study" className="mb-2 block text-sm font-medium">Bidang Studi *</label>
                 <select
+                  id="field-of-study"
                   value={fieldOfStudy}
                   onChange={(e) => setFieldOfStudy(e.target.value)}
-                  className={`w-full px-4 py-3 bg-slate-800 border rounded-xl text-white focus:outline-none ${formErrors.fieldOfStudy ? 'border-red-500' : 'border-white/20 focus:border-purple-500'}`}
+                  className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.fieldOfStudy ? 'border-danger' : 'border-line focus:border-primary'}`}
                 >
-                  <option value="" className="bg-slate-800 text-white">Pilih bidang studi</option>
+                  <option value="">Pilih bidang studi</option>
                   {FIELDS_OF_STUDY.map((field) => (
-                    <option key={field} value={field} className="bg-slate-800 text-white">{field}</option>
+                    <option key={field} value={field}>{field}</option>
                   ))}
                 </select>
-                {formErrors.fieldOfStudy && <p className="text-sm text-red-400 mt-1">{formErrors.fieldOfStudy}</p>}
+                {formErrors.fieldOfStudy && <p className="mt-1 text-sm text-danger">{formErrors.fieldOfStudy}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-purple-200 mb-2">Abstrak *</label>
+                <label htmlFor="thesis-abstract" className="mb-2 block text-sm font-medium">Abstrak *</label>
                 <textarea
+                  id="thesis-abstract"
                   value={thesisAbstract}
                   onChange={(e) => setThesisAbstract(e.target.value)}
                   rows={6}
-                  className={`w-full px-4 py-3 bg-white/10 border rounded-xl text-white placeholder-white/50 focus:outline-none resize-none ${formErrors.abstract ? 'border-red-500' : 'border-white/20 focus:border-purple-500'}`}
+                  className={`w-full resize-none rounded-lg border px-4 py-3 focus:outline-none ${formErrors.abstract ? 'border-danger' : 'border-line focus:border-primary'}`}
                   placeholder="Paste abstrak penelitian Anda di sini..."
                 />
-                {formErrors.abstract && <p className="text-sm text-red-400 mt-1">{formErrors.abstract}</p>}
+                {formErrors.abstract && <p className="mt-1 text-sm text-danger">{formErrors.abstract}</p>}
               </div>
+
+              {state.error && (
+                <p className="rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger">{state.error}</p>
+              )}
 
               <button
                 onClick={handleStartSimulation}
-                className="w-full py-4 bg-gradient-to-r from-violet-500 to-purple-600 text-white font-semibold rounded-xl hover:opacity-90 transition-all shadow-lg shadow-purple-500/25"
+                className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3.5 font-medium text-white transition-colors hover:bg-primary-hover"
               >
-                🚀 Mulai Simulasi Sidang
+                Mulai Simulasi Sidang
+                <Icon name="arrow-right" className="h-4 w-4" />
               </button>
             </div>
           </div>
         </main>
+        <SiteFooter />
       </div>
     );
   }
 
-  // Step 3: Chat - Full Screen Voice Interface with Chat History
+  // Step 3: Simulation workspace
   if (step === 'chat') {
     const handleToggleMute = () => {
       if (isSpeaking) {
@@ -560,10 +501,10 @@ export default function SimulationPage() {
       }
       setIsMuted(!isMuted);
     };
-    
+
     const handleStartListening = () => {
       if (!voiceSupport.stt) {
-        setError('Browser tidak mendukung Speech Recognition');
+        setError('Browser tidak mendukung Speech Recognition. Jawab dengan teks saja.');
         return;
       }
       setIsListening(true);
@@ -583,232 +524,425 @@ export default function SimulationPage() {
         () => setIsListening(false)
       );
     };
-    
+
     const handleStopListening = () => {
       stopListening();
       setIsListening(false);
-      if (transcript) {
-        setInputMessage(transcript);
-      }
+      if (transcript) setInputMessage(transcript);
     };
-    
-    // Audio wave bars for speaking animation
-    const AudioWave = () => (
-      <div className="flex items-end justify-center gap-1 h-16">
-        {[...Array(15)].map((_, i) => (
-          <div
-            key={i}
-            className="w-1.5 bg-gradient-to-t from-green-500 to-green-300 rounded-full animate-pulse"
-            style={{
-              height: `${Math.random() * 60 + 20}%`,
-              animationDelay: `${i * 50}ms`,
-              animationDuration: `${300 + Math.random() * 200}ms`,
-            }}
-          />
-        ))}
-      </div>
-    );
-    
+
+    const persona = state.currentPersona;
+    const [personaField, ...personaTraits] = (persona?.description || '').split('•').map((s) => s.trim());
+
     return (
-      <div className="h-screen flex bg-gradient-to-b from-[#0f0f1a] to-[#1a1a2e] overflow-hidden">
-        {/* Left Side - Main Video/Avatar Area */}
-        <div className="flex-1 flex flex-col">
-          {/* Top Bar */}
-          <header className="px-6 py-3 flex items-center justify-between border-b border-white/10">
-            <div className="flex items-center gap-3">
-              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-white/60 text-sm">LIVE</span>
-              <span className="text-white/40 text-sm">•</span>
-              <span className="text-white/60 text-sm font-mono">{formatTime(sessionTime)}</span>
-            </div>
-            <button 
-              onClick={handleEndSession} 
-              className="px-4 py-2 bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white rounded-lg transition-all text-sm"
-            >
-              Akhiri Sidang
-            </button>
-          </header>
-
-          {/* Main Content - Avatar */}
-          <div className="flex-1 flex flex-col items-center justify-center px-8">
-            {/* Avatar with wave animation */}
-            <div className="relative mb-6">
-              <div className={`text-[120px] transition-transform duration-300 ${isSpeaking ? 'scale-110' : ''}`}>
-                {state.currentPersona?.avatar}
-              </div>
-              
-              {/* Audio wave when speaking */}
-              {isSpeaking && (
-                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-40">
-                  <AudioWave />
-                </div>
-              )}
-            </div>
-            
-            {/* Name */}
-            <h2 className="text-2xl font-bold text-white mb-2">{state.currentPersona?.name}</h2>
-            
-            {/* Status */}
-            <div className="h-6 flex items-center justify-center">
-              {isSpeaking && (
-                <span className="text-green-400 animate-pulse">🔊 Berbicara...</span>
-              )}
-              {state.isLoading && !isSpeaking && (
-                <div className="flex items-center gap-2">
-                  <div className="flex space-x-1">
-                    <div className="w-2 h-2 bg-purple-400 rounded-full animate-bounce" />
-                    <div className="w-2 h-2 bg-purple-400 rounded-full animate-bounce" style={{animationDelay: '0.1s'}} />
-                    <div className="w-2 h-2 bg-purple-400 rounded-full animate-bounce" style={{animationDelay: '0.2s'}} />
-                  </div>
-                  <span className="text-purple-300 text-sm">Berpikir...</span>
-                </div>
-              )}
-              {isListening && (
-                <span className="text-red-400 animate-pulse">🎤 Mendengarkan...</span>
-              )}
-            </div>
-            
-            {/* Transcript preview */}
-            {transcript && isListening && (
-              <div className="mt-4 px-4 py-2 bg-white/10 rounded-xl max-w-md">
-                <p className="text-white/80 text-center italic text-sm">{transcript}...</p>
-              </div>
-            )}
-          </div>
-
-          {/* Error message */}
-          {state.error && (
-            <div className="mx-6 mb-3 p-2 bg-red-500/20 border border-red-500/50 rounded-xl text-red-300 text-xs text-center">
-              {state.error}
-            </div>
-          )}
-
-          {/* Bottom Control Bar */}
-          <div className="px-6 py-4 border-t border-white/10">
-            <div className="max-w-xl mx-auto">
-              {/* Voice/Text Input Toggle */}
-              <div className="flex items-center justify-center gap-3 mb-3">
-                {/* Mute Button */}
-                <button
-                  onClick={handleToggleMute}
-                  className={`p-3 rounded-full transition-all ${
-                    isMuted ? 'bg-red-500 text-white' : 'bg-white/10 text-white hover:bg-white/20'
-                  }`}
-                  title={isMuted ? 'Unmute AI' : 'Mute AI'}
-                >
-                  {isMuted ? '🔇' : '🔊'}
-                </button>
-                
-                {/* Voice Input Button */}
-                <button
-                  onClick={isListening ? handleStopListening : handleStartListening}
-                  disabled={state.isLoading || isSpeaking}
-                  className={`p-5 rounded-full transition-all ${
-                    isListening 
-                      ? 'bg-red-500 text-white animate-pulse scale-110' 
-                      : 'bg-gradient-to-r from-violet-500 to-purple-600 text-white hover:scale-105'
-                  } disabled:opacity-50 disabled:scale-100`}
-                >
-                  <span className="text-2xl">{isListening ? '⏹️' : '🎤'}</span>
-                </button>
-                
-                {/* Placeholder for symmetry */}
-                <div className="w-12" />
-              </div>
-              
-              {/* Text Input (alternative) */}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={inputMessage}
-                  onChange={(e) => setInputMessage(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                  placeholder="Atau ketik jawaban Anda..."
-                  disabled={state.isLoading || isSpeaking || isListening}
-                  className="flex-1 px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-purple-500 text-sm"
-                />
-                <button
-                  onClick={handleSendMessage}
-                  disabled={state.isLoading || !inputMessage.trim() || isSpeaking || isListening}
-                  className="px-4 py-2 bg-white/10 text-white rounded-lg hover:bg-white/20 disabled:opacity-50 transition-all text-sm"
-                >
-                  Kirim
-                </button>
-              </div>
+      <div className="min-h-screen bg-paper text-ink">
+        {/* Session header */}
+        <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
+          <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
+            <Link href="/" aria-label="SidangAI beranda">
+              <Logo />
+            </Link>
+            <div className="flex items-center gap-3 sm:gap-5">
+              <span className="flex items-center gap-2 text-sm">
+                <span className={`h-2.5 w-2.5 rounded-full ${isPaused ? 'bg-warning' : 'bg-success'}`} aria-hidden="true" />
+                <span className="hidden text-secondary sm:block">
+                  {isPaused ? 'Sesi dijeda' : 'Sesi berlangsung'}
+                </span>
+                <span className="font-mono text-lg font-semibold tabular-nums">{formatTime(sessionTime)}</span>
+              </span>
+              <button
+                onClick={handleEndSession}
+                disabled={state.isLoading}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-danger px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                <Icon name="stop" className="h-3.5 w-3.5" />
+                Akhiri Sesi
+              </button>
             </div>
           </div>
-        </div>
+        </header>
 
-        {/* Right Side - Chat History Panel */}
-        <div className="w-80 border-l border-white/10 flex flex-col bg-black/20">
-          <div className="px-4 py-3 border-b border-white/10">
-            <h3 className="text-white font-semibold text-sm">💬 Riwayat Percakapan</h3>
-            <p className="text-white/40 text-xs mt-1">{state.messages.length} pesan</p>
-          </div>
-          
-          {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-3">
-            {state.messages.length === 0 ? (
-              <p className="text-white/30 text-xs text-center py-4">Belum ada percakapan</p>
-            ) : (
-              state.messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`p-2.5 rounded-lg text-sm ${
-                    msg.role === 'assistant'
-                      ? 'bg-purple-500/20 border border-purple-500/30'
-                      : 'bg-white/5 border border-white/10'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs">
-                      {msg.role === 'assistant' ? state.currentPersona?.avatar : '👤'}
-                    </span>
-                    <span className={`text-xs font-medium ${msg.role === 'assistant' ? 'text-purple-300' : 'text-white/60'}`}>
-                      {msg.role === 'assistant' ? state.currentPersona?.name : 'Anda'}
-                    </span>
-                  </div>
-                  <p className={`text-xs leading-relaxed ${msg.role === 'assistant' ? 'text-purple-100' : 'text-white/80'}`}>
-                    {msg.content.length > 200 ? msg.content.slice(0, 200) + '...' : msg.content}
-                  </p>
-                </div>
-              ))
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-          
-          {/* Stats Footer */}
-          <div className="px-4 py-3 border-t border-white/10 bg-white/5">
-            <div className="grid grid-cols-2 gap-2 text-center">
+        <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-10">
+          <div className="grid gap-5 xl:grid-cols-[250px_minmax(0,1fr)_370px]">
+            {/* Left: examiners and stages */}
+            <aside className="order-2 space-y-6 xl:order-1">
               <div>
-                <p className="text-white/40 text-xs">Pertanyaan</p>
-                <p className="text-white font-semibold text-sm">
-                  {state.messages.filter(m => m.role === 'assistant').length}
+                <Link href="/" className="inline-flex min-h-[44px] items-center gap-2 text-sm text-secondary hover:text-ink">
+                  <Icon name="arrow-left" className="h-4 w-4" />
+                  Kembali ke Beranda
+                </Link>
+                <h2 className="mt-2 text-base font-semibold">Daftar Penguji</h2>
+                <div className="mt-3 space-y-2">
+                  {allPersonas.slice(0, 3).map((p, i) => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center gap-3 rounded-[10px] border bg-surface p-3 ${
+                        p.id === persona?.id ? 'border-primary bg-[#F2F7FF]' : 'border-line'
+                      }`}
+                    >
+                      <Monogram name={p.name} tone={i} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{p.name}</p>
+                        <p className="truncate text-xs text-secondary">{p.description.split('•')[0]}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h2 className="text-base font-semibold">Tahap Sidang</h2>
+                <ol className="mt-3 space-y-0">
+                  {STAGES.map((stage, i) => {
+                    const status = i < 2 ? 'done' : i === 2 ? 'active' : 'upcoming';
+                    return (
+                      <li key={stage} className="relative flex gap-3 pb-5 last:pb-0">
+                        {i < STAGES.length - 1 && (
+                          <span className="absolute left-[13px] top-7 h-[calc(100%-24px)] w-px bg-line" aria-hidden="true" />
+                        )}
+                        <span
+                          className={`z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                            status === 'done'
+                              ? 'bg-[#E9F6F0] text-success'
+                              : status === 'active'
+                                ? 'bg-primary text-white'
+                                : 'border border-line bg-surface text-muted'
+                          }`}
+                        >
+                          {status === 'done' ? <Icon name="check" className="h-3.5 w-3.5" /> : i + 1}
+                        </span>
+                        <span>
+                          <span className={`block text-sm ${status === 'active' ? 'font-semibold' : ''}`}>{stage}</span>
+                          <span className={`block text-xs ${status === 'active' ? 'text-primary' : 'text-muted'}`}>
+                            {status === 'done' ? 'Selesai' : status === 'active' ? 'Sedang berlangsung' : 'Belum dimulai'}
+                          </span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            </aside>
+
+            {/* Center: examiner panel and controls */}
+            <section className="order-1 min-w-0 xl:order-2">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-subtle">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+                  <div className="flex items-center gap-3">
+                    <Monogram name={persona?.name || '?'} size="lg" />
+                    <div>
+                      <h1 className="font-semibold leading-tight">{persona?.name}</h1>
+                      <p className="text-sm text-secondary">{personaField}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-6 text-sm">
+                    <div>
+                      <p className="text-[11px] text-muted">Tipe Penguji</p>
+                      <p className="font-medium">{personaTraits[0] || 'Umum'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted">Pertanyaan</p>
+                      <p className="font-medium tabular-nums">{assistantMessages.length}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="relative bg-[#EFEDE8] px-5 py-10 sm:py-14">
+                  <div className="mx-auto flex max-w-md flex-col items-center text-center">
+                    <Monogram name={persona?.name || '?'} size="xl" />
+                    <p className="mt-4 font-semibold">{persona?.name}</p>
+                    <p className="text-sm text-secondary">{personaField}</p>
+                    <div className="mt-3 flex min-h-[24px] items-center justify-center text-sm" aria-live="polite">
+                      {isSpeaking && <span className="font-medium text-primary">Penguji berbicara...</span>}
+                      {state.isLoading && !isSpeaking && <span className="text-secondary">Penguji berpikir...</span>}
+                      {isListening && <span className="font-medium text-danger">Mendengarkan jawabanmu...</span>}
+                      {isPaused && !isListening && <span className="text-secondary">Sesi dijeda</span>}
+                    </div>
+                  </div>
+
+                  <div className="relative mx-auto mt-8 max-w-xl rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
+                    <p className="text-xs text-muted">
+                      {assistantMessages.length > 0
+                        ? `Pertanyaan ${assistantMessages.length}`
+                        : 'Menunggu pertanyaan pertama'}
+                    </p>
+                    <p className="mt-1.5 text-lg font-medium leading-snug">
+                      {currentQuestion || 'Penguji sedang menyiapkan pertanyaan pembuka.'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Voice controls */}
+                <div className="border-t border-line px-5 py-5">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <button
+                      onClick={isListening ? handleStopListening : handleStartListening}
+                      disabled={state.isLoading || isSpeaking || isPaused}
+                      aria-label={isListening ? 'Akhiri jawaban suara' : 'Mulai menjawab dengan suara'}
+                      className={`inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-white transition-colors disabled:opacity-50 ${
+                        isListening ? 'bg-danger' : 'bg-primary hover:bg-primary-hover'
+                      }`}
+                    >
+                      <Icon name={isListening ? 'stop' : 'mic'} className="h-6 w-6" />
+                    </button>
+                    <div className="min-w-[140px] flex-1">
+                      <p className="text-xs text-secondary" aria-live="polite">
+                        {isListening
+                          ? 'Sedang mendengarkan...'
+                          : voiceSupport.stt
+                            ? 'Tekan mikrofon untuk menjawab dengan suara'
+                            : 'Browser ini tidak mendukung input suara. Jawab dengan teks.'}
+                      </p>
+                      <div className="mt-2 flex h-7 items-center gap-[3px]" aria-hidden="true">
+                        {[10, 18, 26, 14, 22, 9, 16, 24, 12, 19, 8, 15, 21, 11, 17, 13].map((h, i) => (
+                          <span
+                            key={i}
+                            className={`${isListening ? 'wave-bar bg-primary' : 'bg-line'} w-[3px] rounded`}
+                            style={{ height: h, animationDelay: `${i * 70}ms` }}
+                          />
+                        ))}
+                      </div>
+                      {transcript && isListening && (
+                        <p className="mt-2 text-sm italic text-secondary">{transcript}...</p>
+                      )}
+                    </div>
+                    {isListening && (
+                      <button
+                        onClick={handleStopListening}
+                        className="inline-flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-3 text-xs text-danger"
+                      >
+                        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-danger text-white">
+                          <Icon name="stop" className="h-4 w-4" />
+                        </span>
+                        Akhiri Jawaban
+                      </button>
+                    )}
+                    <div className="text-right">
+                      <p className="font-mono text-3xl font-semibold tabular-nums">{formatTime(answerTime)}</p>
+                      <p className="text-xs text-muted">Waktu jawaban</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2.5">
+                    <button
+                      onClick={handleToggleMute}
+                      aria-pressed={isMuted}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink"
+                    >
+                      <Icon name={isMuted ? 'mic-off' : 'mic'} className="h-4 w-4" />
+                      {isMuted ? 'Suara mati' : 'Mute'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (!isPaused) {
+                          stopAudio();
+                          setIsSpeaking(false);
+                          if (isListening) handleStopListening();
+                        }
+                        setIsPaused(!isPaused);
+                      }}
+                      aria-pressed={isPaused}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink"
+                    >
+                      <Icon name={isPaused ? 'play' : 'pause'} className="h-4 w-4" />
+                      {isPaused ? 'Lanjut' : 'Jeda'}
+                    </button>
+                    <button
+                      onClick={() => currentQuestion && speak(currentQuestion)}
+                      disabled={!currentQuestion || isMuted}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink disabled:opacity-50"
+                    >
+                      <Icon name="refresh" className="h-4 w-4" />
+                      Ulangi Pertanyaan
+                    </button>
+                    <button
+                      onClick={() => handleSendMessage('Mohon jelaskan maksud pertanyaan terakhir dengan lebih sederhana.')}
+                      disabled={state.isLoading || !currentQuestion}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink disabled:opacity-50"
+                    >
+                      <Icon name="message" className="h-4 w-4" />
+                      Minta Penjelasan
+                    </button>
+                  </div>
+
+                  {state.error && (
+                    <p className="mt-4 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
+                      {state.error}
+                    </p>
+                  )}
+
+                  <div className="mt-4 flex gap-2">
+                    <input
+                      type="text"
+                      value={inputMessage}
+                      onChange={(e) => setInputMessage(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                      placeholder="Atau ketik jawaban Anda..."
+                      aria-label="Jawaban teks"
+                      disabled={state.isLoading || isSpeaking || isListening || isPaused}
+                      className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
+                    />
+                    <button
+                      onClick={() => handleSendMessage()}
+                      disabled={state.isLoading || !inputMessage.trim() || isSpeaking || isListening || isPaused}
+                      className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-lg bg-ink px-5 py-3 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Icon name="send" className="h-4 w-4" />
+                      Kirim
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom topic panel */}
+              <div className="mt-5 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2">
+                <div className="flex gap-3 bg-surface p-5">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                    <Icon name="book" className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted">Topik Saat Ini</p>
+                    <p className="mt-0.5 font-semibold">{fieldOfStudy || personaField || 'Penelitianmu'}</p>
+                    <p className="mt-0.5 line-clamp-2 text-sm text-secondary">{thesisTitle}</p>
+                  </div>
+                </div>
+                <div className="flex gap-3 bg-surface p-5">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                    <Icon name="clock" className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <p className="text-xs text-muted">Fokus Penguji</p>
+                    <p className="mt-0.5 text-sm leading-relaxed text-secondary">
+                      {personaTraits.join('. ') || 'Pertanyaan mengikuti isi penelitianmu.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Right: transcript, notes, live progress */}
+            <aside className="order-3 space-y-5">
+              <div className="rounded-[10px] border border-line bg-surface shadow-subtle">
+                <div className="flex border-b border-line" role="tablist" aria-label="Transkrip dan catatan">
+                  {(
+                    [
+                      { id: 'transkrip', label: 'Transkrip' },
+                      { id: 'catatan', label: 'Catatan Saya' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      role="tab"
+                      aria-selected={rightTab === tab.id}
+                      onClick={() => setRightTab(tab.id)}
+                      className={`min-h-[48px] flex-1 px-4 py-3 text-sm transition-colors ${
+                        rightTab === tab.id
+                          ? 'border-b-2 border-primary font-semibold text-ink'
+                          : 'text-secondary hover:text-ink'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                {rightTab === 'transkrip' ? (
+                  <div className="max-h-[420px] space-y-4 overflow-y-auto p-4">
+                    {state.messages.length === 0 ? (
+                      <p className="py-4 text-center text-sm text-muted">Belum ada percakapan.</p>
+                    ) : (
+                      state.messages.map((msg, i) => {
+                        // The first user message is the generated opening prompt, not an answer.
+                        if (msg.role === 'user' && i === 0) return null;
+                        const isAssistant = msg.role === 'assistant';
+                        return (
+                          <div key={msg.id} className="flex gap-3">
+                            {isAssistant ? (
+                              <Monogram name={persona?.name || '?'} size="sm" />
+                            ) : (
+                              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-white">
+                                A
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm">
+                                <span className="font-semibold">{isAssistant ? persona?.name : 'Anda'}</span>{' '}
+                                <span className="text-xs tabular-nums text-muted">
+                                  {new Date(msg.timestamp).toLocaleTimeString('id-ID', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </p>
+                              <p className="mt-0.5 text-sm leading-relaxed text-secondary">{msg.content}</p>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                    {isListening && (
+                      <p className="pl-12 text-sm italic text-muted">
+                        {transcript || '...'}
+                        <span className="block not-italic">(Sedang menjawab)</span>
+                      </p>
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
+                ) : (
+                  <div className="p-4">
+                    <label htmlFor="session-notes" className="sr-only">Catatan saya</label>
+                    <textarea
+                      id="session-notes"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      rows={8}
+                      placeholder="Tulis catatan selama sesi. Catatan hanya ada di halaman ini."
+                      className="w-full resize-none rounded-lg border border-line px-3 py-2.5 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
+                <h2 className="flex items-center gap-2 font-semibold">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                    <Icon name="chart" className="h-4 w-4" />
+                  </span>
+                  Progres Sesi
+                </h2>
+                <dl className="mt-4 space-y-3 text-sm">
+                  <div className="flex items-center justify-between">
+                    <dt className="text-secondary">Pertanyaan penguji</dt>
+                    <dd className="font-semibold tabular-nums">{assistantMessages.length}</dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-secondary">Jawaban terkirim</dt>
+                    <dd className="font-semibold tabular-nums">{userAnswers}</dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-secondary">Durasi sesi</dt>
+                    <dd className="font-semibold tabular-nums">{formatTime(sessionTime)}</dd>
+                  </div>
+                </dl>
+                <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-muted">
+                  Evaluasi dan skor dibuat setelah sesi berakhir. Skor AI adalah bahan latihan,
+                  bukan jaminan hasil sidang sebenarnya.
                 </p>
               </div>
-              <div>
-                <p className="text-white/40 text-xs">Jawaban</p>
-                <p className="text-white font-semibold text-sm">
-                  {state.messages.filter(m => m.role === 'user').length - 1 > 0 
-                    ? state.messages.filter(m => m.role === 'user').length - 1 
-                    : 0}
-                </p>
-              </div>
-            </div>
+            </aside>
           </div>
-        </div>
+        </main>
       </div>
     );
   }
 
-  // Step 4: Feedback - Detailed Results
+  // Step 4: Feedback
   const getScoreColor = (score: number) => {
-    if (score >= 85) return 'text-green-400';
-    if (score >= 70) return 'text-blue-400';
-    if (score >= 55) return 'text-yellow-400';
-    return 'text-red-400';
+    if (score >= 85) return 'text-success';
+    if (score >= 70) return 'text-primary';
+    if (score >= 55) return 'text-warning';
+    return 'text-danger';
   };
-  
+
   const getGrade = (score: number) => {
     if (score >= 85) return 'A';
     if (score >= 80) return 'A-';
@@ -819,169 +953,154 @@ export default function SimulationPage() {
     if (score >= 55) return 'C';
     return 'D';
   };
-  
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 -right-40 w-80 h-80 bg-green-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-      </div>
+    <div className="min-h-screen bg-paper text-ink">
+      <SiteHeader active="Simulasi" />
+      <main className="mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-10">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-secondary">Simulasi Selesai</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Hasil Simulasi Sidang</h1>
+        <p className="mt-2 text-secondary">Berikut hasil evaluasi performa sidang kamu.</p>
 
-      <header className="relative z-10 border-b border-white/10 backdrop-blur-md bg-white/5">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <h1 className="text-xl font-bold text-white">📊 Hasil Simulasi Sidang</h1>
-        </div>
-      </header>
-
-      <main className="relative z-10 max-w-4xl mx-auto px-4 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Main Score Card */}
-          <div className="lg:col-span-1">
-            <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6 text-center sticky top-8">
-              <div className="mb-4">
-                <span className="text-6xl">{state.currentPersona?.avatar}</span>
-              </div>
-              <p className="text-purple-300 text-sm mb-4">{state.currentPersona?.name}</p>
-              
-              <div className="relative w-32 h-32 mx-auto mb-4">
-                <svg className="w-full h-full transform -rotate-90">
-                  <circle cx="64" cy="64" r="56" stroke="currentColor" strokeWidth="8" fill="none" className="text-white/10" />
-                  <circle 
-                    cx="64" cy="64" r="56" 
-                    stroke="url(#gradient)" 
-                    strokeWidth="8" 
-                    fill="none" 
-                    strokeLinecap="round"
-                    strokeDasharray={`${(feedback?.overallScore || 0) * 3.52} 352`}
-                  />
-                  <defs>
-                    <linearGradient id="gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor="#8b5cf6" />
-                      <stop offset="100%" stopColor="#06b6d4" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className={`text-4xl font-bold ${getScoreColor(feedback?.overallScore || 0)}`}>
-                    {feedback?.overallScore || '-'}
-                  </span>
-                  <span className="text-white/40 text-xs">dari 100</span>
-                </div>
-              </div>
-              
-              <div className="inline-block px-4 py-2 bg-gradient-to-r from-violet-500/20 to-cyan-500/20 rounded-xl border border-purple-500/30">
-                <span className="text-2xl font-bold text-white">Nilai: {getGrade(feedback?.overallScore || 0)}</span>
-              </div>
-              
-              <div className="mt-4 pt-4 border-t border-white/10">
-                <div className="flex justify-between text-sm">
-                  <span className="text-white/40">Durasi</span>
-                  <span className="text-white font-mono">{formatTime(sessionTime)}</span>
-                </div>
-                <div className="flex justify-between text-sm mt-2">
-                  <span className="text-white/40">Pertanyaan</span>
-                  <span className="text-white">{state.messages.filter(m => m.role === 'assistant').length}</span>
-                </div>
-                <div className="flex justify-between text-sm mt-2">
-                  <span className="text-white/40">Jawaban</span>
-                  <span className="text-white">{Math.max(0, state.messages.filter(m => m.role === 'user').length - 1)}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          
-          {/* Detailed Feedback */}
-          <div className="lg:col-span-2 space-y-6">
-            {/* Summary */}
-            {feedback?.summary && (
-              <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6">
-                <h3 className="font-semibold text-white mb-3 flex items-center gap-2">
-                  📋 Ringkasan Penilaian
-                </h3>
-                <p className="text-purple-200 leading-relaxed">{feedback.summary}</p>
-              </div>
-            )}
-            
-            {/* Score Breakdown */}
-            <div className="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-6">
-              <h3 className="font-semibold text-white mb-4 flex items-center gap-2">
-                📈 Rincian Nilai
-              </h3>
-              <div className="space-y-4">
-                {[
-                  { label: 'Pemahaman Materi', score: Math.min(100, (feedback?.overallScore || 0) + Math.floor(Math.random() * 10) - 5) },
-                  { label: 'Kemampuan Menjawab', score: Math.min(100, (feedback?.overallScore || 0) + Math.floor(Math.random() * 10) - 5) },
-                  { label: 'Penguasaan Metodologi', score: Math.min(100, (feedback?.overallScore || 0) + Math.floor(Math.random() * 10) - 5) },
-                  { label: 'Komunikasi & Presentasi', score: Math.min(100, (feedback?.overallScore || 0) + Math.floor(Math.random() * 10) - 5) },
-                ].map((item, i) => (
-                  <div key={i}>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-white/70">{item.label}</span>
-                      <span className={`font-semibold ${getScoreColor(item.score)}`}>{item.score}</span>
-                    </div>
-                    <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                      <div 
-                        className="h-full bg-gradient-to-r from-violet-500 to-cyan-500 rounded-full transition-all duration-1000"
-                        style={{ width: `${item.score}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Strengths */}
-            {feedback?.strengths && feedback.strengths.length > 0 && (
-              <div className="bg-green-500/10 backdrop-blur-sm rounded-2xl border border-green-500/30 p-6">
-                <h3 className="font-semibold text-green-400 mb-4 flex items-center gap-2">
-                  ✅ Kelebihan
-                </h3>
-                <ul className="space-y-3">
-                  {feedback.strengths.map((s, i) => (
-                    <li key={i} className="flex items-start gap-3">
-                      <span className="text-green-400 mt-0.5">•</span>
-                      <span className="text-green-100">{s}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* Improvements */}
-            {feedback?.improvements && feedback.improvements.length > 0 && (
-              <div className="bg-amber-500/10 backdrop-blur-sm rounded-2xl border border-amber-500/30 p-6">
-                <h3 className="font-semibold text-amber-400 mb-4 flex items-center gap-2">
-                  📝 Saran Perbaikan
-                </h3>
-                <ul className="space-y-3">
-                  {feedback.improvements.map((s, i) => (
-                    <li key={i} className="flex items-start gap-3">
-                      <span className="text-amber-400 mt-0.5">•</span>
-                      <span className="text-amber-100">{s}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* Action Buttons */}
-            <div className="flex gap-3">
-              <Link href="/" className="flex-1 py-3 text-center bg-white/10 text-white rounded-xl hover:bg-white/20 transition-colors border border-white/20">
-                🏠 Kembali ke Beranda
-              </Link>
-              <Link href="/history" className="flex-1 py-3 text-center bg-white/10 text-white rounded-xl hover:bg-white/20 transition-colors border border-white/20">
-                📜 Lihat Riwayat
-              </Link>
+        {evaluationFailed ? (
+          <div className="mt-8 rounded-[10px] border border-danger/40 bg-surface p-6 shadow-subtle" role="alert">
+            <h2 className="text-lg font-semibold text-danger">Evaluasi gagal dibuat</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-secondary">
+              Model AI tidak mengembalikan evaluasi yang bisa dibaca. Skor tidak tersedia untuk
+              sesi ini. Kami tidak mengarang angka pengganti. Coba buat evaluasi lagi, atau selesai
+              tanpa skor. Transkrip sesi tetap tersimpan di riwayat.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
               <button
-                onClick={() => { setStep('persona'); setSessionTime(0); setFeedback(null); }}
-                className="flex-1 py-3 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl hover:opacity-90 transition-all"
+                onClick={handleEndSession}
+                disabled={state.isLoading}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-primary px-5 py-3 font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
               >
-                🔄 Latihan Lagi
+                <Icon name="refresh" className="h-4 w-4" />
+                {state.isLoading ? 'Membuat evaluasi...' : 'Coba Evaluasi Lagi'}
               </button>
+              <Link
+                href="/history"
+                className="inline-flex min-h-[48px] items-center rounded-lg border border-line bg-surface px-5 py-3 font-medium transition-colors hover:border-ink"
+              >
+                Selesai Tanpa Skor
+              </Link>
+              <Link
+                href="/"
+                className="inline-flex min-h-[48px] items-center rounded-lg border border-line bg-surface px-5 py-3 font-medium transition-colors hover:border-ink"
+              >
+                Kembali ke Beranda
+              </Link>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="mt-8 grid gap-6 lg:grid-cols-3">
+            <div className="lg:col-span-1">
+              <div className="rounded-[10px] border border-line bg-surface p-6 text-center shadow-subtle lg:sticky lg:top-24">
+                <Monogram name={state.currentPersona?.name || '?'} size="lg" />
+                <p className="mt-3 text-sm text-secondary">{state.currentPersona?.name}</p>
+
+                <div className="relative mx-auto mt-5 h-32 w-32">
+                  <svg className="h-full w-full -rotate-90" viewBox="0 0 128 128" aria-hidden="true">
+                    <circle cx="64" cy="64" r="56" stroke="#E5E5E3" strokeWidth="8" fill="none" />
+                    <circle
+                      cx="64" cy="64" r="56"
+                      stroke="#1769FF"
+                      strokeWidth="8"
+                      fill="none"
+                      strokeLinecap="round"
+                      strokeDasharray={`${(feedback?.overallScore || 0) * 3.52} 352`}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className={`text-4xl font-bold tabular-nums ${getScoreColor(feedback?.overallScore || 0)}`}>
+                      {feedback?.overallScore ?? '-'}
+                    </span>
+                    <span className="text-xs text-muted">dari 100</span>
+                  </div>
+                </div>
+
+                <p className="mt-4 inline-block rounded-lg border border-line px-4 py-2 text-lg font-bold">
+                  Nilai: {feedback ? getGrade(feedback.overallScore) : '-'}
+                </p>
+
+                <dl className="mt-5 space-y-2 border-t border-line pt-4 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-secondary">Durasi</dt>
+                    <dd className="font-mono tabular-nums">{formatTime(sessionTime)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-secondary">Pertanyaan</dt>
+                    <dd className="tabular-nums">{assistantMessages.length}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-secondary">Jawaban</dt>
+                    <dd className="tabular-nums">{userAnswers}</dd>
+                  </div>
+                </dl>
+                <p className="mt-4 text-xs leading-relaxed text-muted">
+                  Skor ini dibuat AI dari transkrip sesi. Pakai sebagai bahan latihan, bukan
+                  jaminan hasil sidang sebenarnya.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-6 lg:col-span-2">
+              {feedback?.summary && (
+                <section className="rounded-[10px] border border-line bg-surface p-6 shadow-subtle">
+                  <h2 className="font-semibold">Ringkasan Penilaian</h2>
+                  <p className="mt-3 leading-relaxed text-secondary">{feedback.summary}</p>
+                </section>
+              )}
+
+              {feedback?.strengths && feedback.strengths.length > 0 && (
+                <section className="rounded-[10px] border border-line bg-surface p-6 shadow-subtle">
+                  <h2 className="font-semibold text-success">Kelebihan</h2>
+                  <ul className="mt-3 space-y-2.5">
+                    {feedback.strengths.map((s, i) => (
+                      <li key={i} className="flex items-start gap-2.5 text-secondary">
+                        <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                        {s}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {feedback?.improvements && feedback.improvements.length > 0 && (
+                <section className="rounded-[10px] border border-line bg-surface p-6 shadow-subtle">
+                  <h2 className="font-semibold">Saran Perbaikan</h2>
+                  <ul className="mt-3 space-y-2.5">
+                    {feedback.improvements.map((s, i) => (
+                      <li key={i} className="flex items-start gap-2.5 text-secondary">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                        {s}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              <div className="flex flex-wrap gap-3">
+                <Link href="/" className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-line bg-surface px-4 py-3 font-medium transition-colors hover:border-ink">
+                  Kembali ke Beranda
+                </Link>
+                <Link href="/history" className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-line bg-surface px-4 py-3 font-medium transition-colors hover:border-ink">
+                  Lihat Riwayat
+                </Link>
+                <button
+                  onClick={() => { setStep('persona'); setSessionTime(0); setAnswerTime(0); setFeedback(null); setEvaluationFailed(false); }}
+                  className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 font-medium text-white transition-colors hover:bg-primary-hover"
+                >
+                  <Icon name="refresh" className="h-4 w-4" />
+                  Latihan Lagi
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
+      <SiteFooter />
     </div>
   );
 }

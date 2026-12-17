@@ -9,8 +9,24 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
+        paper: "#F8F8F6",
+        surface: "#FFFFFF",
+        ink: "#111111",
+        secondary: "#666873",
+        muted: "#92939A",
+        line: "#E5E5E3",
+        primary: "#1769FF",
+        "primary-hover": "#0954DB",
+        success: "#22A06B",
+        warning: "#F2A900",
+        danger: "#D93636",
+      },
+      fontFamily: {
+        sans: ["var(--font-geist-sans)", "Inter", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+      },
+      boxShadow: {
+        subtle: "0 2px 8px rgba(0, 0, 0, 0.035)",
       },
     },
   },
