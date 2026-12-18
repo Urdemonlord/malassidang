@@ -108,8 +108,31 @@ let audioContext: AudioContext | null = null;
  * gesture yang sama membuat speak berikutnya, walau setelah fetch,
  * diizinkan. Sekalian muat daftar voice agar speak tidak menunggu.
  */
+const TTS_ENDPOINT = 'https://api.meowlabs.id/sidang/tts';
+const audioCache = new Map<string, string>();
+let sharedAudio: HTMLAudioElement | null = null;
+let audioGeneration = 0;
+
+function getSharedAudio(): HTMLAudioElement {
+  if (!sharedAudio) {
+    sharedAudio = new Audio();
+    sharedAudio.preload = 'auto';
+  }
+  return sharedAudio;
+}
+
 export function unlockAudio(): void {
   if (typeof window === 'undefined') return;
+  // Prime the shared Audio element inside the gesture so later
+  // server MP3 playback, after fetch, is allowed on Android Chrome.
+  try {
+    const audio = getSharedAudio();
+    audio.src =
+      'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+    void audio.play().catch(() => undefined);
+  } catch {
+    // Priming is best effort.
+  }
   try {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (Ctx) {
@@ -132,7 +155,7 @@ export function unlockAudio(): void {
  * onstart/onend/onerror asli utterance, bukan tebakan.
  * Mengembalikan true bila suara benar-benar mulai.
  */
-export function speakIndonesian(text: string, callbacks: SpeakCallbacks = {}): Promise<boolean> {
+function speakWithBrowser(text: string, callbacks: SpeakCallbacks = {}): Promise<boolean> {
   const chunks = splitSentences(text);
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     callbacks.onError?.('Browser ini tidak mendukung suara penguji. Baca pertanyaan di kartu, atau coba Chrome.');
@@ -222,6 +245,98 @@ export function speakIndonesian(text: string, callbacks: SpeakCallbacks = {}): P
   });
 }
 
+/**
+ * Bacakan teks Bahasa Indonesia. Utama: MP3 dari server Meow Labs,
+ * diputar lewat elemen Audio. speechSynthesis browser di HP asli
+ * Arya tidak pernah mulai, jadi itu hanya cadangan bila server gagal.
+ * Status mengikuti event playing/ended/error asli elemen Audio,
+ * auto-listen menunggu ended. Audio per teks di-cache di memori,
+ * Dengarkan ulang tidak generate lagi.
+ */
+export async function speakIndonesian(
+  text: string,
+  callbacks: SpeakCallbacks = {},
+  fetchImpl: typeof fetch = fetch
+): Promise<boolean> {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean || typeof window === 'undefined') return false;
+  const generation = ++audioGeneration;
+  stopBrowserSpeech();
+
+  let url = audioCache.get(clean);
+  if (!url) {
+    try {
+      const response = await fetchImpl(TTS_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean.slice(0, 1000) }),
+      });
+      if (!response.ok) throw new Error(`tts-${response.status}`);
+      const blob = await response.blob();
+      if (blob.size === 0) throw new Error('tts-empty');
+      url = URL.createObjectURL(blob);
+      if (audioCache.size >= 30) {
+        const oldest = audioCache.keys().next().value;
+        if (oldest) {
+          URL.revokeObjectURL(audioCache.get(oldest) as string);
+          audioCache.delete(oldest);
+        }
+      }
+      audioCache.set(clean, url);
+    } catch {
+      if (generation !== audioGeneration) return false;
+      // Server gagal, cadangan suara browser.
+      return speakWithBrowser(clean, callbacks);
+    }
+  }
+  if (generation !== audioGeneration) return false;
+
+  const audio = getSharedAudio();
+  return new Promise<boolean>((resolve) => {
+    let started = false;
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    audio.onplaying = () => {
+      if (generation !== audioGeneration || started) return;
+      started = true;
+      callbacks.onStart?.();
+    };
+    audio.onended = () => {
+      if (generation !== audioGeneration) return;
+      callbacks.onEnd?.();
+      settle(started);
+    };
+    audio.onerror = () => {
+      if (generation !== audioGeneration) return;
+      if (!started) {
+        // Gagal putar sebelum mulai, coba suara browser sekali.
+        void speakWithBrowser(clean, callbacks).then(settle);
+        return;
+      }
+      callbacks.onError?.('Suara penguji terputus. Tekan tombol Dengarkan untuk mencoba lagi.');
+      callbacks.onEnd?.();
+      settle(false);
+    };
+    audio.src = url as string;
+    audio.currentTime = 0;
+    void audio.play().catch(() => {
+      if (generation !== audioGeneration || started) return;
+      void speakWithBrowser(clean, callbacks).then(settle);
+    });
+  });
+}
+
+function stopBrowserSpeech(): void {
+  speakGeneration += 1;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
 /** Alias lama, tetap ada untuk pemakai lain. */
 export function speak(text: string, _lang: string = 'id-ID'): Promise<void> {
   void _lang;
@@ -229,10 +344,13 @@ export function speak(text: string, _lang: string = 'id-ID'): Promise<void> {
 }
 
 export function stopAudio(): void {
-  speakGeneration += 1;
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+  audioGeneration += 1;
+  if (sharedAudio) {
+    sharedAudio.pause();
+    sharedAudio.removeAttribute('src');
+    sharedAudio.load();
   }
+  stopBrowserSpeech();
 }
 
 export function stopSpeaking(): void {
@@ -240,6 +358,7 @@ export function stopSpeaking(): void {
 }
 
 export function isSpeaking(): boolean {
+  if (sharedAudio && !sharedAudio.paused && !sharedAudio.ended) return true;
   return typeof window !== 'undefined' && 'speechSynthesis' in window
     ? window.speechSynthesis.speaking
     : false;

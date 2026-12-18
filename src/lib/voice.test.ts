@@ -78,7 +78,8 @@ class MockUtterance {
   }
 }
 
-describe('speakIndonesian dengan mock speechSynthesis', () => {
+describe('speakIndonesian cadangan browser bila server TTS gagal', () => {
+  const failingFetch = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
   const utterances: MockUtterance[] = [];
   const synth = {
     speaking: false,
@@ -111,7 +112,8 @@ describe('speakIndonesian dengan mock speechSynthesis', () => {
   it('mengantrekan potongan kalimat, status dari onstart dan onend asli', async () => {
     const onStart = vi.fn();
     const onEnd = vi.fn();
-    const done = speakIndonesian('Pertanyaan pertama? Pertanyaan kedua.', { onStart, onEnd });
+    const done = speakIndonesian('Pertanyaan pertama? Pertanyaan kedua.', { onStart, onEnd }, failingFetch);
+    await vi.waitFor(() => expect(utterances).toHaveLength(2));
     // Sinkron dalam gesture, tanpa menunggu voiceschanged.
     expect(utterances.map((u) => u.text)).toEqual(['Pertanyaan pertama?', 'Pertanyaan kedua.']);
     expect(utterances[0].lang).toBe('id-ID');
@@ -128,7 +130,8 @@ describe('speakIndonesian dengan mock speechSynthesis', () => {
   it('cancel dulu diberi jeda sebelum speak berikutnya', async () => {
     vi.useFakeTimers();
     synth.speaking = true;
-    const done = speakIndonesian('Halo.', {});
+    const done = speakIndonesian('Halo.', {}, failingFetch);
+    await vi.waitFor(() => expect(synth.cancel).toHaveBeenCalled());
     expect(synth.cancel).toHaveBeenCalled();
     expect(utterances).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(150);
@@ -142,7 +145,8 @@ describe('speakIndonesian dengan mock speechSynthesis', () => {
     vi.useFakeTimers();
     const onError = vi.fn();
     const onEnd = vi.fn();
-    const done = speakIndonesian('Halo.', { onError, onEnd });
+    const done = speakIndonesian('Halo.', { onError, onEnd }, failingFetch);
+    await vi.waitFor(() => expect(utterances).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(2000);
     await expect(done).resolves.toBe(false);
     expect(onError.mock.calls[0][0]).toContain('Dengarkan');
@@ -222,5 +226,62 @@ describe('startListening dengan mock SpeechRecognition', () => {
     expect(rec.start).toHaveBeenCalledTimes(2);
     stopListening();
     expect(rec.stop).toHaveBeenCalled();
+  });
+});
+
+describe('speakIndonesian utama MP3 server dengan mock Audio', () => {
+  class MockAudio {
+    static instances: MockAudio[] = [];
+    src = '';
+    preload = '';
+    currentTime = 0;
+    paused = true;
+    ended = false;
+    onplaying: (() => void) | null = null;
+    onended: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    play = vi.fn(async () => { this.paused = false; this.onplaying?.(); });
+    pause = vi.fn();
+    load = vi.fn();
+    removeAttribute = vi.fn();
+    constructor() { MockAudio.instances.push(this); }
+  }
+  const okFetch = vi.fn(async () => ({
+    ok: true,
+    blob: async () => new Blob(['mp3'], { type: 'audio/mpeg' }),
+  })) as unknown as typeof fetch;
+
+  beforeEach(() => {
+    // Instances tidak direset: elemen Audio bersama dipakai ulang antar tes.
+    Object.defineProperty(globalThis, 'window', { value: {}, writable: true, configurable: true });
+    Object.defineProperty(globalThis, 'Audio', { value: MockAudio, writable: true, configurable: true });
+    URL.createObjectURL = vi.fn(() => 'blob:mock-audio');
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  it('memutar MP3 server, onEnd hanya setelah ended asli, lalu mic boleh menyala', async () => {
+    const onStart = vi.fn();
+    const onEnd = vi.fn();
+    const done = speakIndonesian('Pertanyaan dari server?', { onStart, onEnd }, okFetch);
+    await vi.waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect(onEnd).not.toHaveBeenCalled();
+    MockAudio.instances[0].onended?.();
+    await expect(done).resolves.toBe(true);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(okFetch).toHaveBeenCalledWith(
+      'https://api.meowlabs.id/sidang/tts',
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
+  it('Dengarkan ulang memakai cache, tidak generate lagi', async () => {
+    const callsBefore = (okFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    const audio = MockAudio.instances[0] ?? null;
+    const done = speakIndonesian('Pertanyaan dari server?', {}, okFetch);
+    // Elemen Audio bersama dipakai ulang antar tes, instance bisa dari tes sebelumnya.
+    await vi.waitFor(() => expect(audio?.onended ?? MockAudio.instances[0]?.onended).toBeTruthy());
+    (audio ?? MockAudio.instances[0]).onended?.();
+    await expect(done).resolves.toBe(true);
+    expect((okFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
   });
 });
