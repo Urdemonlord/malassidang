@@ -2,8 +2,9 @@
 // Public route (nginx): https://api.meowlabs.id/sidang/chat -> POST /chat here.
 // Upstream: 9Router on the same host. The server key never leaves this process.
 
-import { createServer } from 'node:http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createServer, request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const MAX_MESSAGES = 40;
@@ -209,22 +210,500 @@ export function edgeVoiceForGender(gender) {
 function edgeTrustedClientToken() {
   return process.env.EDGE_TRUSTED_CLIENT_TOKEN || '';
 }
-const EDGE_GEC_VERSION = '1-130.0.2849.68';
+// Versi Edge yang sama di User-Agent dan Sec-MS-GEC-Version,
+// konsisten seperti klien Edge readaloud asli.
+const EDGE_VERSION = '143.0.3650.75';
+const EDGE_GEC_VERSION = `2-${EDGE_VERSION}`;
 const EDGE_TIMEOUT_MS = 15000;
+const WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 
 /**
- * Token DRM Sec-MS-GEC yang sekarang diwajibkan Edge TTS: SHA-256
- * dari ticks Windows yang dibulatkan ke 5 menit digabung trusted
- * client token. Algoritma yang sama dipakai edge-tts.
+ * Header handshake meniru edge-tts / ekstensi readaloud Edge.
+ * WebSocket bawaan Node tidak bisa mengirim header ini dan
+ * handshake-nya ditolak Microsoft dari VPS (close 1006), jadi
+ * transport Edge memakai upgrade HTTPS manual di bawah.
  */
+export function buildEdgeHeaders() {
+  return {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+      `(KHTML, like Gecko) Chrome/${EDGE_VERSION.split('.')[0]}.0.0.0 ` +
+      `Safari/537.36 Edg/${EDGE_VERSION.split('.')[0]}.0.0.0`,
+    Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+    'Accept-Encoding': 'gzip, deflate, br, zstd',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Pragma: 'no-cache',
+    'Cache-Control': 'no-cache',
+    // Cookie MUID acak seperti edge-tts, bukan identitas pengguna.
+    Cookie: `muid=${randomBytes(16).toString('hex').toUpperCase()};`,
+  };
+}
+
+/**
+ * Encode satu frame WebSocket klien. Frame klien wajib ter-mask
+ * (RFC 6455). Opcode: 1 teks, 2 biner, 8 close, 9 ping, 10 pong.
+ */
+export function encodeClientWsFrame(opcode, payload, maskKey = randomBytes(4)) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), 'utf8');
+  let headerLength = 2;
+  if (data.length >= 65536) headerLength += 8;
+  else if (data.length >= 126) headerLength += 2;
+  const frame = Buffer.alloc(headerLength + 4 + data.length);
+  frame[0] = 0x80 | opcode;
+  let offset = 2;
+  if (data.length >= 65536) {
+    frame[1] = 0x80 | 127;
+    frame.writeBigUInt64BE(BigInt(data.length), 2);
+    offset = 10;
+  } else if (data.length >= 126) {
+    frame[1] = 0x80 | 126;
+    frame.writeUInt16BE(data.length, 2);
+    offset = 4;
+  } else {
+    frame[1] = 0x80 | data.length;
+  }
+  maskKey.copy(frame, offset);
+  offset += 4;
+  for (let i = 0; i < data.length; i += 1) {
+    frame[offset + i] = data[i] ^ maskKey[i % 4];
+  }
+  return frame;
+}
+
+/**
+ * Decoder frame WebSocket server, streaming per chunk TCP.
+ * Menangani fragmentasi pesan, frame kontrol di tengah fragmen,
+ * panjang 16/64-bit, dan mask bila server mengirimnya.
+ * onMessage(opcode, payloadBuffer) untuk pesan utuh teks/biner,
+ * onPing(payload), onClose(), onError(error) untuk pelanggaran
+ * protokol atau pesan melebihi batas.
+ */
+export function createWsFrameDecoder({ onMessage, onPing, onClose, onError }) {
+  let buffer = Buffer.alloc(0);
+  let fragmentOpcode = 0;
+  let fragments = [];
+  let fragmentBytes = 0;
+  let dead = false;
+  const fail = (message) => {
+    if (dead) return;
+    dead = true;
+    onError(new Error(message));
+  };
+  return {
+    push(chunk) {
+      if (dead) return;
+      buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+      for (;;) {
+        if (buffer.length < 2) return;
+        const fin = (buffer[0] & 0x80) !== 0;
+        const rsv = buffer[0] & 0x70;
+        const opcode = buffer[0] & 0x0f;
+        const masked = (buffer[1] & 0x80) !== 0;
+        let length = buffer[1] & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buffer.length < offset + 2) return;
+          length = buffer.readUInt16BE(offset);
+          offset += 2;
+        } else if (length === 127) {
+          if (buffer.length < offset + 8) return;
+          const bigLength = buffer.readBigUInt64BE(offset);
+          if (bigLength > BigInt(WS_MAX_MESSAGE_BYTES)) {
+            fail('edge-ws-message-too-large');
+            return;
+          }
+          length = Number(bigLength);
+          offset += 8;
+        }
+        if (length > WS_MAX_MESSAGE_BYTES) {
+          fail('edge-ws-message-too-large');
+          return;
+        }
+        let maskKey = null;
+        if (masked) {
+          if (buffer.length < offset + 4) return;
+          maskKey = buffer.subarray(offset, offset + 4);
+          offset += 4;
+        }
+        if (buffer.length < offset + length) return;
+        let payload = buffer.subarray(offset, offset + length);
+        buffer = buffer.subarray(offset + length);
+        if (rsv !== 0) {
+          fail('edge-ws-rsv-not-supported');
+          return;
+        }
+        if (maskKey) {
+          payload = Buffer.from(payload);
+          for (let i = 0; i < payload.length; i += 1) {
+            payload[i] ^= maskKey[i % 4];
+          }
+        } else {
+          payload = Buffer.from(payload);
+        }
+        if (opcode === 8) {
+          dead = true;
+          onClose();
+          return;
+        }
+        if (opcode === 9) {
+          onPing(payload);
+          continue;
+        }
+        if (opcode === 10) continue;
+        if (opcode === 0) {
+          if (!fragmentOpcode) {
+            fail('edge-ws-continuation-without-start');
+            return;
+          }
+          fragments.push(payload);
+          fragmentBytes += payload.length;
+          if (fragmentBytes > WS_MAX_MESSAGE_BYTES) {
+            fail('edge-ws-message-too-large');
+            return;
+          }
+          if (fin) {
+            const message = Buffer.concat(fragments);
+            const messageOpcode = fragmentOpcode;
+            fragmentOpcode = 0;
+            fragments = [];
+            fragmentBytes = 0;
+            onMessage(messageOpcode, message);
+          }
+          continue;
+        }
+        if (opcode !== 1 && opcode !== 2) {
+          fail('edge-ws-unknown-opcode');
+          return;
+        }
+        if (!fin) {
+          if (fragmentOpcode) {
+            fail('edge-ws-nested-fragment');
+            return;
+          }
+          fragmentOpcode = opcode;
+          fragments = [payload];
+          fragmentBytes = payload.length;
+          continue;
+        }
+        onMessage(opcode, payload);
+      }
+    },
+  };
+}
+
+/**
+ * Klien WebSocket mentah Node stdlib: upgrade HTTP(S) manual
+ * dengan header lengkap, framing sendiri. Mengembalikan objek
+ * mirip WebSocket browser: send(teks), close(),
+ * addEventListener('open'|'message'|'error'|'close').
+ * Pesan teks datang sebagai string, biner sebagai Buffer.
+ */
+export function connectRawWebSocket(urlString, headers = {}) {
+  const listeners = new Map();
+  const emit = (name, event = {}) => {
+    for (const fn of listeners.get(name) ?? []) fn(event);
+  };
+  let socket = null;
+  let closed = false;
+  const emitCloseOnce = () => {
+    if (closed) return;
+    closed = true;
+    emit('close');
+  };
+  const url = new URL(urlString);
+  const key = randomBytes(16).toString('base64');
+  const requestImpl = url.protocol === 'wss:' ? httpsRequest : httpRequest;
+  const req = requestImpl({
+    protocol: url.protocol === 'wss:' ? 'https:' : 'http:',
+    hostname: url.hostname,
+    port: url.port || (url.protocol === 'wss:' ? 443 : 80),
+    path: `${url.pathname}${url.search}`,
+    method: 'GET',
+    headers: {
+      ...headers,
+      Host: url.host,
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': key,
+    },
+  });
+  req.on('upgrade', (res, upgradedSocket, head) => {
+    const accept = createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    if (res.statusCode !== 101 || res.headers['sec-websocket-accept'] !== accept) {
+      upgradedSocket.destroy();
+      emit('error', new Error('edge-ws-bad-handshake'));
+      emitCloseOnce();
+      return;
+    }
+    socket = upgradedSocket;
+    socket.setNoDelay(true);
+    const decoder = createWsFrameDecoder({
+      onMessage: (opcode, payload) => {
+        emit('message', { data: opcode === 1 ? payload.toString('utf8') : payload });
+      },
+      onPing: (payload) => {
+        if (socket && !socket.destroyed) socket.write(encodeClientWsFrame(10, payload));
+      },
+      onClose: () => {
+        try { socket.end(); } catch { /* sudah tertutup */ }
+        emitCloseOnce();
+      },
+      onError: (error) => {
+        emit('error', error);
+        try { socket.destroy(); } catch { /* sudah tertutup */ }
+        emitCloseOnce();
+      },
+    });
+    socket.on('data', (chunk) => decoder.push(chunk));
+    socket.on('error', (error) => {
+      emit('error', error);
+      emitCloseOnce();
+    });
+    socket.on('close', emitCloseOnce);
+    emit('open');
+    if (head && head.length) decoder.push(head);
+  });
+  req.on('response', (res) => {
+    // Server menolak upgrade, misalnya 403 dari pemeriksaan header.
+    res.resume();
+    emit('error', new Error(`edge-ws-upgrade-rejected-${res.statusCode}`));
+    emitCloseOnce();
+  });
+  req.on('error', (error) => {
+    emit('error', error);
+    emitCloseOnce();
+  });
+  req.end();
+  return {
+    addEventListener(name, fn) {
+      listeners.set(name, [...(listeners.get(name) ?? []), fn]);
+    },
+    send(data) {
+      if (socket && !socket.destroyed) socket.write(encodeClientWsFrame(1, data));
+    },
+    close() {
+      if (socket && !socket.destroyed) {
+        try { socket.write(encodeClientWsFrame(8, Buffer.alloc(0))); } catch { /* abaikan */ }
+        socket.end();
+      } else {
+        req.destroy();
+      }
+      emitCloseOnce();
+    },
+  };
+}
+
+/**
+ * Token DRM Sec-MS-GEC v2 yang sekarang diwajibkan Edge TTS.
+ * Port JavaScript dari edge-tts 7.4.2 (rany2/edge-tts, lisensi
+ * LGPL-3.0-only AND MIT), modul edge_tts/drm.py fungsi
+ * generate_sec_ms_gec_v2 beserta helper-nya. Konstanta algoritma
+ * disalin dari sana. Trusted client token tetap dari env, tidak
+ * ditulis di repo. Format hasil "<16 hex>-<64 hex>": CS64 lalu
+ * SHA-256 termodifikasi atas ticks Windows dibulatkan 5 menit
+ * digabung token. Perkalian 32-bit memakai Math.imul agar sama
+ * persis dengan aritmetika Python yang dimask ke 32 bit.
+ */
+const SHA256_INITIAL = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+const SHA256_STATE = [0xfd9fbea2, 0x91243ce7, 0xbe499094, 0xcd2e1e0a, 0x6c006f49, 0x04bd35ab, 0xfeb0a7e4, 0x03effbd2];
+const SHA256_SCHEDULE = [0xeb24bf9e, 0x1558691f, 0xa0c09ee2, 0x0cfa32ba, 0xa622ee8c, 0xd1dd9491, 0xc0dd25a0, 0xf9e70ab6, 0xf0c31573, 0x7058ce4e, 0x7188e606, 0x00e5ab33, 0xd258b060, 0x72766564];
+const SHA256_ROUND_CONSTANTS = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcF, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+const SHA256_ADJUSTMENT = 0xc9dc06a7;
+const SHA256_BLOCK_CONSTANTS = [
+  ...SHA256_ROUND_CONSTANTS.slice(0, 14), SHA256_ADJUSTMENT, ...SHA256_ROUND_CONSTANTS.slice(15),
+];
+const SHA256_SIGMA0_ADJUSTMENT = 0x059c0b80;
+const SHA256_SIGMA1_ADJUSTMENT = 0x000b92c0;
+const CS64_COEFFICIENTS = [
+  [0xe82e91b1, 0xb32700d0], [0x44de24c6, 0x88dff51d], [0x3beb65bc, 0x29514038], [0xc89c5933, 0xb328cbdf],
+  [0x8d1ec211, 0xd405b4d5], [0x314ef5d5, 0x26e55f3c], [0xe92491b1, 0x607801c6], [0xf0a5b9d5, 0x82b2c1fb],
+  [0x06064cf3, 0xfa51a3da], [0xda79fa60, 0x207cc464], [0xbed20560, 0x3c3c74f3], [0x89f9c9f8, 0xd2d14b61],
+  [0x35fa38c6, 0xbb04a2c1], [0xcb49e3c6, 0xc5626167],
+];
+const CS64_FACTOR = 0x82893933;
+const CS64_ADJUSTMENT0 = 0xf2f90b1a;
+const CS64_ADJUSTMENT1 = 0x0b1a0000;
+
+const u32 = (value) => value >>> 0;
+const rol16 = (value) => u32((value << 16) | (value >>> 16));
+const rotr = (value, bits) => u32((value >>> bits) | (value << (32 - bits)));
+const sigma0 = (value) => u32(rotr(value, 7) ^ rotr(value, 18) ^ (value >>> 3));
+const sigma1 = (value) => u32(rotr(value, 17) ^ rotr(value, 19) ^ (value >>> 10));
+
+function wordsLe4Even(data) {
+  const paddedLength = Math.ceil(data.length / 4) * 4;
+  if (paddedLength === 0) return [];
+  const words = [];
+  for (let offset = 0; offset < paddedLength; offset += 4) {
+    let word = 0;
+    for (let i = 3; i >= 0; i -= 1) {
+      word = u32((word << 8) | (data[offset + i] ?? 0));
+    }
+    words.push(word);
+  }
+  if (words.length % 2) words.push(0);
+  return words;
+}
+
+function sha256Rounds(state, words, firstRound = 0) {
+  let [a, b, c, d, e, f, g, h] = state;
+  const constants = firstRound === 14 ? SHA256_BLOCK_CONSTANTS : SHA256_ROUND_CONSTANTS;
+  for (let index = firstRound; index < 64; index += 1) {
+    const t1 = u32(
+      h + u32(rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + u32(g ^ (e & (f ^ g))) +
+      constants[index] + words[index],
+    );
+    const t2 = u32(
+      u32(rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + u32((a & b) | (c & (a | b))),
+    );
+    h = g; g = f; f = e; e = u32(d + t1); d = c; c = b; b = a; a = u32(t1 + t2);
+  }
+  return [a, b, c, d, e, f, g, h];
+}
+
+function expandSha256Schedule(words, firstWord = 16) {
+  for (let index = firstWord; index < 64; index += 1) {
+    words.push(u32(
+      sigma1(words[index - 2]) + words[index - 7] +
+      sigma0(words[index - 15]) + words[index - 16],
+    ));
+  }
+}
+
+let sha256InitCacheKey = null;
+let sha256InitCacheValue = null;
+function sha256Init(data) {
+  const key = data.toString('hex');
+  if (key === sha256InitCacheKey) return sha256InitCacheValue;
+  const words = new Array(14).fill(0);
+  words.push(data.readUIntBE(0, 3));
+  words.push(data.readUInt32BE(3));
+  for (let index = 16; index < 30; index += 1) {
+    let value = SHA256_SCHEDULE[index - 16];
+    if (index - 2 >= 14) {
+      value += index === 16
+        ? u32(sigma1(words[index - 2]) ^ SHA256_SIGMA1_ADJUSTMENT)
+        : sigma1(words[index - 2]);
+    }
+    if (index - 7 >= 14) value += words[index - 7];
+    if (index - 15 >= 14) {
+      value += index === 29
+        ? u32(sigma0(words[index - 15]) ^ SHA256_SIGMA0_ADJUSTMENT)
+        : sigma0(words[index - 15]);
+    }
+    words.push(u32(value));
+  }
+  words.push(u32(
+    sigma1(words[28]) + words[23] + sigma0(words[15]) + words[14] +
+    SHA256_ADJUSTMENT - SHA256_ROUND_CONSTANTS[14],
+  ));
+  expandSha256Schedule(words, 31);
+  const working = sha256Rounds(SHA256_STATE, words, 14);
+  sha256InitCacheKey = key;
+  sha256InitCacheValue = SHA256_INITIAL.map((x, i) => u32(x + working[i]));
+  return sha256InitCacheValue;
+}
+
+function sha256Digest(data) {
+  if (data.length < 7) throw new Error('Token salt must contain at least seven bytes');
+  const length = 57 + data.length;
+  const padZeros = ((55 - length) % 64 + 64) % 64;
+  const padded = Buffer.alloc(data.length - 7 + 1 + padZeros + 8);
+  data.copy(padded, 0, 7);
+  padded[data.length - 7] = 0x80;
+  padded.writeBigUInt64BE(BigInt(length * 8), padded.length - 8);
+  let state = sha256Init(data.subarray(0, 7));
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    const words = [];
+    for (let i = 0; i < 16; i += 1) words.push(padded.readUInt32BE(offset + i * 4));
+    expandSha256Schedule(words);
+    const working = sha256Rounds(state, words);
+    state = state.map((x, i) => u32(x + working[i]));
+  }
+  const digest = Buffer.alloc(32);
+  state.forEach((word, i) => digest.writeUInt32BE(word, i * 4));
+  return digest;
+}
+
+function cs64Digest(data, digest) {
+  const keyA = u32(digest.readUInt32LE(0) | 1);
+  const keyB = u32(digest.readUInt32LE(4) | 1);
+  const factors = [u32(Math.imul(keyA, CS64_FACTOR)), u32(Math.imul(keyB, CS64_FACTOR))];
+  const terms = CS64_COEFFICIENTS.map(([coefficient], index) =>
+    u32(Math.imul(coefficient, factors[index % 2])));
+  const offsets = CS64_COEFFICIENTS.map(([, offset]) => offset);
+  wordsLe4Even(Buffer.concat([Buffer.from([0]), data])).forEach((word, index) => {
+    let term = Math.imul(word, index % 2 === 0 ? keyA : keyB);
+    let offset = Math.imul(rol16(word), index % 2 === 0 ? 0xef0569fb : 0xc31713db);
+    if (index === 0) {
+      term += Math.imul(CS64_ADJUSTMENT0, factors[0]);
+      offset += CS64_ADJUSTMENT1;
+    }
+    terms.push(u32(term));
+    offsets.push(u32(offset));
+  });
+  let swapAcc = 0;
+  let swapLast = 0;
+  let state = 0;
+  let acc = 0;
+  for (let index = 0; index < terms.length; index += 2) {
+    const x = terms[index];
+    const y = terms[index + 1];
+    let t = rol16(u32(offsets[index] + x));
+    let q = u32(Math.imul(t, 0x76f50f34));
+    swapAcc = u32(swapAcc + u32(Math.imul(rol16(q), 0xc3efea97) + q));
+    t = rol16(u32(offsets[index + 1] + y));
+    q = u32(Math.imul(t, 0x1881ce3c));
+    swapLast = u32(Math.imul(rol16(q), 0x35bd1ec9) + q);
+    swapAcc = u32(swapAcc + swapLast);
+
+    state = u32(Math.imul(state, keyA) + x);
+    state = u32(Math.imul(rol16(state), 0xcf98b111));
+    state = u32(Math.imul(rol16(state), 0x87085b9f));
+    state = u32(Math.imul(rol16(state), 0x12ceb96d));
+    state = u32(Math.imul(rol16(state), 0x257e1d83));
+    acc = u32(acc + state);
+    t = u32(Math.imul(state, keyB) + y);
+    t = u32(Math.imul(rol16(t), 0xa27416f5));
+    t = u32(Math.imul(rol16(t), 0xd38396ff));
+    state = u32(Math.imul(rol16(u32(Math.imul(rol16(t), 0x7c932b89))), 0xbfa49f69));
+    acc = u32(acc + state);
+  }
+  return [u32(swapLast ^ state), u32(swapAcc ^ acc)];
+}
+
+let tokenHashCacheKey = null;
+let tokenHashCacheValue = null;
+function tokenHash(data) {
+  const key = data.toString('hex');
+  if (key === tokenHashCacheKey) return tokenHashCacheValue;
+  const digest = sha256Digest(data);
+  const cs64 = Buffer.alloc(8);
+  cs64Digest(data, digest).forEach((word, i) => cs64.writeUInt32LE(word, i * 4));
+  tokenHashCacheKey = key;
+  tokenHashCacheValue = [cs64.toString('hex').toUpperCase(), digest.toString('hex').toUpperCase()];
+  return tokenHashCacheValue;
+}
+
 export function generateSecMsGec(nowMs = Date.now(), token = edgeTrustedClientToken()) {
-  let ticks = Math.floor(nowMs / 1000) + 11644473600;
+  let ticks = nowMs / 1000 + 11644473600;
   ticks -= ticks % 300;
-  ticks *= 10000000;
-  return createHash('sha256')
-    .update(`${ticks}${token}`, 'ascii')
-    .digest('hex')
-    .toUpperCase();
+  ticks *= 1e9 / 100;
+  const data = Buffer.from(`${ticks.toFixed(0)}${token}`, 'ascii');
+  const [cs64, sha256] = tokenHash(data);
+  return `${cs64}-${sha256}`;
 }
 
 function escapeXml(text) {
@@ -246,20 +725,22 @@ export function buildEdgeSsml(text, gender) {
 }
 
 /**
- * Edge TTS lewat WebSocket bawaan Node, tanpa dependensi baru.
- * Protokol readaloud: kirim speech.config lalu SSML, terima frame
- * biner Path:audio berisi MP3, selesai di Path:turn.end.
- * BELUM TERBUKTI dari sandbox: proxy sandbox merusak upgrade
- * WebSocket ke speech.platform.bing.com. Bukti baru ada setelah
- * deploy VPS. Kegagalan apa pun jatuh ke Google di synthesizeTts.
+ * Edge TTS lewat klien WebSocket mentah di atas, tanpa dependensi
+ * baru. Protokol readaloud: kirim speech.config lalu SSML, terima
+ * frame biner Path:audio berisi MP3, selesai di Path:turn.end.
+ * Transport lama WebSocket bawaan Node ditolak Microsoft dari VPS
+ * (close 1006) karena tidak bisa mengirim header browser.
+ * connectImpl bisa diganti mock di tes: (url, headers) -> koneksi
+ * dengan send/close/addEventListener. Kegagalan apa pun jatuh ke
+ * Google di synthesizeTts.
  */
-export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSocket, token = edgeTrustedClientToken()) {
+export function synthesizeEdgeTts(text, gender, connectImpl = connectRawWebSocket, token = edgeTrustedClientToken()) {
   return new Promise((resolve, reject) => {
     if (!token) {
       reject(new Error('edge-token-not-configured'));
       return;
     }
-    if (typeof WebSocketImpl !== 'function') {
+    if (typeof connectImpl !== 'function') {
       reject(new Error('edge-websocket-unavailable'));
       return;
     }
@@ -272,12 +753,11 @@ export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSo
       `&ConnectionId=${connectionId}`;
     let ws;
     try {
-      ws = new WebSocketImpl(url);
+      ws = connectImpl(url, buildEdgeHeaders());
     } catch (error) {
       reject(error);
       return;
     }
-    ws.binaryType = 'arraybuffer';
     const parts = [];
     let settled = false;
     const finish = (fn, value) => {
@@ -377,7 +857,7 @@ export async function synthesizeGoogleTts(text, fetchImpl = fetch) {
  * perlu menurunkan pitch atau tidak.
  */
 export async function synthesizeTts(text, gender = 'female', deps = {}) {
-  const edgeImpl = deps.edgeImpl ?? ((t, g) => synthesizeEdgeTts(t, g, deps.WebSocketImpl));
+  const edgeImpl = deps.edgeImpl ?? ((t, g) => synthesizeEdgeTts(t, g, deps.connectImpl));
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const audio = await edgeImpl(text, gender);
