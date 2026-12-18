@@ -164,6 +164,7 @@ export default function SimulationPage() {
       const contentForAI = thesisFullContent || thesisAbstract;
       const initialPrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
+      addMessage(userMsg);
       const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
@@ -358,7 +359,7 @@ export default function SimulationPage() {
           </div>
           <p className="mt-4 text-sm text-secondary">
             Mau penguji dengan karakter sendiri?{' '}
-            <Link href="/personas" className="font-medium text-primary hover:underline">
+            <Link href="/personas" className="inline-flex min-h-[44px] items-center font-medium text-primary hover:underline">
               Buat persona custom
             </Link>
             .
@@ -542,7 +543,7 @@ export default function SimulationPage() {
         {/* Session header */}
         <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
           <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-            <Link href="/" aria-label="SidangAI beranda">
+            <Link href="/" aria-label="SidangAI beranda" className="inline-flex min-h-[44px] items-center">
               <Logo />
             </Link>
             <div className="flex items-center gap-3 sm:gap-5">

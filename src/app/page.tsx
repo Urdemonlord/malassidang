@@ -374,7 +374,7 @@ export default function HomePage() {
                     href={step.link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                    className="mt-1 inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-primary hover:underline"
                   >
                     openrouter.ai/keys
                     <Icon name="arrow-right" className="h-3.5 w-3.5" />

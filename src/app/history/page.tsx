@@ -40,7 +40,7 @@ export default function HistoryPage() {
       <div className="min-h-screen bg-paper text-ink">
         <header className="border-b border-line  bg-surface">
           <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-            <button onClick={() => setSelectedSession(null)} className="text-secondary hover:text-ink">Kembali</button>
+            <button onClick={() => setSelectedSession(null)} className="inline-flex min-h-[44px] items-center pr-2 text-secondary hover:text-ink">Kembali</button>
             <h1 className="text-xl font-bold text-ink">Detail Sesi</h1>
           </div>
         </header>
@@ -137,7 +137,7 @@ export default function HistoryPage() {
     <div className="min-h-screen bg-paper text-ink">
       <header className="border-b border-line  bg-surface">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-          <Link href="/" className="text-secondary hover:text-ink">Kembali</Link>
+          <Link href="/" className="inline-flex min-h-[44px] items-center pr-2 text-secondary hover:text-ink">Kembali</Link>
           <h1 className="text-xl font-bold text-ink">Riwayat Latihan</h1>
         </div>
       </header>

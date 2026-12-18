@@ -90,7 +90,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
 
       <header className="border-b border-line bg-paper">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-          <Link href="/" className="text-secondary hover:text-ink">Kembali</Link>
+          <Link href="/" className="inline-flex min-h-[44px] items-center pr-2 text-secondary hover:text-ink">Kembali</Link>
           <h1 className="text-xl font-bold text-ink">Review Dokumen</h1>
         </div>
       </header>
@@ -102,7 +102,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
           <div className="mb-4">
             <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" onChange={handleFileUpload} className="hidden" />
             <button onClick={() => fileInputRef.current?.click()} disabled={state.isLoading}
-              className="px-4 py-2 bg-primary text-white rounded-lg hover:opacity-90 disabled:opacity-50">
+              className="inline-flex min-h-[44px] items-center px-4 py-2 bg-primary text-white rounded-lg hover:opacity-90 disabled:opacity-50">
               Upload PDF/DOCX/TXT
             </button>
             {fileName && <span className="ml-3 text-secondary">{fileName}</span>}

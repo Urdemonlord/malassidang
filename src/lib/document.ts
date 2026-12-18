@@ -35,10 +35,16 @@ export async function extractTextFromDOCX(file: File): Promise<string> {
 export async function extractTextFromPDF(file: File): Promise<string> {
   try {
     // Dynamic import to avoid SSR issues
-    const pdfjsLib = await import('pdfjs-dist');
+    // Legacy build: ada polyfill untuk API baru seperti Uint8Array.toHex
+    // yang belum ada di browser/WebView lama.
+    const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
 
-    // Set worker source
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+    // Worker dibundel lokal. CDN pernah 404 karena nama file berubah
+    // dari .js ke .mjs, dan versi terpasang bisa beda dari CDN.
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+      'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+      import.meta.url
+    ).toString();
 
     const arrayBuffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
@@ -66,6 +72,7 @@ export async function extractTextFromPDF(file: File): Promise<string> {
     if ((error as DocumentError).type) {
       throw error;
     }
+    console.error('PDF extract failed:', (error as Error)?.name, (error as Error)?.message);
     throw {
       type: 'PARSE_ERROR',
       message: 'Gagal membaca file PDF. Pastikan file tidak rusak atau terproteksi.',

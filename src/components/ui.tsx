@@ -188,7 +188,7 @@ export function SiteHeader({ active }: { active?: string }) {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-        <Link href="/" aria-label="SidangAI beranda">
+        <Link href="/" aria-label="SidangAI beranda" className="inline-flex min-h-[44px] items-center">
           <Logo />
         </Link>
         <nav className="hidden items-center gap-7 text-sm text-secondary lg:flex" aria-label="Utama">
@@ -215,14 +215,14 @@ export function SiteHeader({ active }: { active?: string }) {
         </Link>
       </div>
       <nav
-        className="flex gap-5 overflow-x-auto border-t border-line px-4 py-2.5 text-sm text-secondary lg:hidden"
+        className="flex gap-1 overflow-x-auto border-t border-line px-2 text-sm text-secondary lg:hidden"
         aria-label="Utama seluler"
       >
-        {NAV.map((item) => (
+        {NAV.slice(1).map((item) => (
           <Link
             key={item.href}
             href={item.href}
-            className={`whitespace-nowrap ${active === item.label ? 'font-semibold text-primary' : ''}`}
+            className={`inline-flex min-h-[44px] items-center whitespace-nowrap px-2 ${active === item.label ? 'font-semibold text-primary' : ''}`}
           >
             {item.label}
           </Link>
@@ -243,17 +243,17 @@ export function SiteFooter() {
             sendiri. Tanpa akun. Data tersimpan lokal di browser.
           </p>
         </div>
-        <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-secondary" aria-label="Footer">
-          <Link href="/" className="hover:text-ink">Beranda</Link>
-          <Link href="/simulation" className="hover:text-ink">Simulasi</Link>
-          <Link href="/bank-soal" className="hover:text-ink">Bank Soal</Link>
-          <Link href="/#faq" className="hover:text-ink">FAQ</Link>
-          <Link href="/privacy" className="hover:text-ink">Privasi</Link>
-          <Link href="/terms" className="hover:text-ink">Syarat</Link>
+        <nav className="flex flex-wrap gap-x-2 text-sm text-secondary" aria-label="Footer">
+          <Link href="/" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Beranda</Link>
+          <Link href="/simulation" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Simulasi</Link>
+          <Link href="/bank-soal" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Bank Soal</Link>
+          <Link href="/#faq" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">FAQ</Link>
+          <Link href="/privacy" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Privasi</Link>
+          <Link href="/terms" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Syarat</Link>
         </nav>
         <p className="text-sm text-muted">
           © {new Date().getFullYear()} SidangAI. Dibuat oleh{' '}
-          <a href="https://meowlabs.id" target="_blank" rel="noopener noreferrer" className="text-secondary underline-offset-4 hover:underline">
+          <a href="https://meowlabs.id" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-secondary underline-offset-4 hover:underline">
             Meow Labs
           </a>
           .
