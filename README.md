@@ -72,7 +72,10 @@ perlu meneruskan `api.meowlabs.id/sidang/tts` ke `POST /tts` dan
 NINEROUTER_KEY=... node server/server.mjs   # PORT bawaan 3140
 ```
 
-`NINEROUTER_KEY` wajib. `SIDANG_MODEL` opsional, bawaan
+`NINEROUTER_KEY` wajib. `EDGE_TRUSTED_CLIENT_TOKEN` perlu diisi
+agar suara Edge jalan, nilainya token client publik Edge readaloud
+dari dokumentasi edge-tts, bukan rahasia. Kosong berarti suara
+jatuh ke Google. `SIDANG_MODEL` opsional, bawaan
 `oc/deepseek-v4.1-flash-free`. Server bind ke 127.0.0.1, jadi publik
 mengaksesnya lewat reverse proxy, misalnya nginx di
 `api.meowlabs.id/sidang/chat`.

@@ -23,6 +23,10 @@ export const MAX_TTS_CHARS = 1000;
 const TTS_CHUNK_CHARS = 180;
 const TTS_TIMEOUT_MS = 30000;
 const TTS_CACHE_MAX = 50;
+const TTS_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+// Hasil Edge stabil, boleh lama. Fallback Google hanya sebentar,
+// agar Edge dicoba lagi dan tidak terkunci di suara cadangan.
+const TTS_CACHE_TTL_MS = { edge: 3600000, google: 300000 };
 export const MAX_STT_AUDIO_BYTES = 8 * 1024 * 1024;
 // Base64 membengkak sepertiga, tambah ruang untuk JSON pembungkus.
 const MAX_STT_BODY_BYTES = Math.ceil(MAX_STT_AUDIO_BYTES * 1.4) + 4096;
@@ -196,7 +200,15 @@ export function edgeVoiceForGender(gender) {
   return gender === 'male' ? 'id-ID-ArdiNeural' : 'id-ID-GadisNeural';
 }
 
-const EDGE_TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
+// Token client publik Microsoft Edge readaloud, sama di semua
+// implementasi open source (edge-tts dan kawan-kawan), bukan
+// rahasia dan bukan kredensial Arya. Tetap tidak ditulis di repo
+// agar pemindai secret tidak gagal: isi lewat env saat deploy,
+// contohnya dari dokumentasi edge-tts. Kosong berarti Edge
+// dilewati dan suara jatuh ke fallback Google.
+function edgeTrustedClientToken() {
+  return process.env.EDGE_TRUSTED_CLIENT_TOKEN || '';
+}
 const EDGE_GEC_VERSION = '1-130.0.2849.68';
 const EDGE_TIMEOUT_MS = 15000;
 
@@ -205,12 +217,12 @@ const EDGE_TIMEOUT_MS = 15000;
  * dari ticks Windows yang dibulatkan ke 5 menit digabung trusted
  * client token. Algoritma yang sama dipakai edge-tts.
  */
-export function generateSecMsGec(nowMs = Date.now()) {
+export function generateSecMsGec(nowMs = Date.now(), token = edgeTrustedClientToken()) {
   let ticks = Math.floor(nowMs / 1000) + 11644473600;
   ticks -= ticks % 300;
   ticks *= 10000000;
   return createHash('sha256')
-    .update(`${ticks}${EDGE_TRUSTED_CLIENT_TOKEN}`, 'ascii')
+    .update(`${ticks}${token}`, 'ascii')
     .digest('hex')
     .toUpperCase();
 }
@@ -241,8 +253,12 @@ export function buildEdgeSsml(text, gender) {
  * WebSocket ke speech.platform.bing.com. Bukti baru ada setelah
  * deploy VPS. Kegagalan apa pun jatuh ke Google di synthesizeTts.
  */
-export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSocket) {
+export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSocket, token = edgeTrustedClientToken()) {
   return new Promise((resolve, reject) => {
+    if (!token) {
+      reject(new Error('edge-token-not-configured'));
+      return;
+    }
     if (typeof WebSocketImpl !== 'function') {
       reject(new Error('edge-websocket-unavailable'));
       return;
@@ -250,8 +266,8 @@ export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSo
     const connectionId = randomUUID().replace(/-/g, '');
     const url =
       'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1' +
-      `?TrustedClientToken=${EDGE_TRUSTED_CLIENT_TOKEN}` +
-      `&Sec-MS-GEC=${generateSecMsGec()}` +
+      `?TrustedClientToken=${token}` +
+      `&Sec-MS-GEC=${generateSecMsGec(Date.now(), token)}` +
       `&Sec-MS-GEC-Version=${EDGE_GEC_VERSION}` +
       `&ConnectionId=${connectionId}`;
     let ws;
@@ -313,8 +329,10 @@ export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSo
     });
     ws.addEventListener('error', () => finish(reject, new Error('edge-websocket-error')));
     ws.addEventListener('close', () => {
-      if (parts.length > 0) finish(resolve, Buffer.concat(parts));
-      else finish(reject, new Error('edge-closed-empty'));
+      // Tutup sebelum Path:turn.end berarti MP3 terpotong, walau
+      // sebagian frame audio sudah datang. Jangan resolve sukses,
+      // jangan masuk cache. Jatuh ke fallback Google.
+      finish(reject, new Error(parts.length > 0 ? 'edge-closed-truncated' : 'edge-closed-empty'));
     });
   });
 }
@@ -405,6 +423,52 @@ export async function transcribeStt(validated, apiKey, fetchImpl = fetch) {
   }
 }
 
+/**
+ * Cache TTS berbatas: TTL per engine, batas entri, batas total
+ * byte. Fallback Google TTL pendek agar Edge dicoba lagi, hasil
+ * Edge TTL panjang. Entri kedaluwarsa dibuang saat dibaca.
+ */
+export function createTtsCache({
+  maxEntries = TTS_CACHE_MAX,
+  maxBytes = TTS_CACHE_MAX_BYTES,
+  ttlMs = TTS_CACHE_TTL_MS,
+  now = Date.now,
+} = {}) {
+  const entries = new Map();
+  let totalBytes = 0;
+  const drop = (key) => {
+    const entry = entries.get(key);
+    if (!entry) return;
+    totalBytes -= entry.result.audio.length;
+    entries.delete(key);
+  };
+  return {
+    get(key) {
+      const entry = entries.get(key);
+      if (!entry) return undefined;
+      if (now() - entry.storedAt >= (ttlMs[entry.result.engine] ?? ttlMs.google)) {
+        drop(key);
+        return undefined;
+      }
+      // Segarkan urutan LRU.
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry.result;
+    },
+    set(key, result) {
+      drop(key);
+      if (result.audio.length > maxBytes) return;
+      entries.set(key, { result, storedAt: now() });
+      totalBytes += result.audio.length;
+      while (entries.size > maxEntries || totalBytes > maxBytes) {
+        drop(entries.keys().next().value);
+      }
+    },
+    get size() { return entries.size; },
+    get bytes() { return totalBytes; },
+  };
+}
+
 function corsHeaders(origin) {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return {};
   return {
@@ -448,7 +512,7 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
   // Same limit as chat, separate bucket so voice does not eat chat quota.
   const ttsLimiter = createRateLimiter();
   const sttLimiter = createRateLimiter();
-  const ttsCache = new Map();
+  const ttsCache = createTtsCache();
   const transcribe = sttImpl ?? ((validated) => transcribeStt(validated, apiKey, fetchImpl));
 
   return createServer(async (req, res) => {
@@ -511,9 +575,6 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
         let result = ttsCache.get(cacheKey);
         if (!result) {
           result = await ttsImpl(validatedTts.text, validatedTts.gender);
-          if (ttsCache.size >= TTS_CACHE_MAX) {
-            ttsCache.delete(ttsCache.keys().next().value);
-          }
           ttsCache.set(cacheKey, result);
         }
         res.writeHead(200, {
