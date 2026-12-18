@@ -1,4 +1,4 @@
-import type { ExaminerPersona, SimulationSession } from './types';
+import type { AIMode, ExaminerPersona, SimulationSession } from './types';
 import { STORAGE_KEYS } from './types';
 import { DEFAULT_MODEL_ID } from './config';
 
@@ -139,4 +139,21 @@ export function getSelectedModel(): string {
  */
 export function setSelectedModel(modelId: string): boolean {
   return safeLocalStorageSet(STORAGE_KEYS.SELECTED_MODEL, modelId);
+}
+
+// ==================== AI MODE ====================
+
+/**
+ * Get the AI mode. Default is the free Meow Labs engine, no API key needed.
+ */
+export function getAIMode(): AIMode {
+  const mode = safeLocalStorageGet<string>(STORAGE_KEYS.AI_MODE, 'meowlabs');
+  return mode === 'byok' ? 'byok' : 'meowlabs';
+}
+
+/**
+ * Set the AI mode
+ */
+export function setAIMode(mode: AIMode): boolean {
+  return safeLocalStorageSet(STORAGE_KEYS.AI_MODE, mode);
 }

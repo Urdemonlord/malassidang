@@ -33,7 +33,7 @@ export default function OpenGraphImage() {
           <span style={{ color: '#1769FF' }}>DIUJI DOSEN.</span>
         </div>
         <div style={{ fontSize: 28, color: '#666873', marginTop: 36 }}>
-          Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis dengan API key kamu sendiri.
+          Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis tanpa API key. Langsung latihan.
         </div>
       </div>
     ),

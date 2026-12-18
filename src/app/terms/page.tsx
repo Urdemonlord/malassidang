@@ -39,9 +39,9 @@ export default function TermsPage() {
               <h2 className="text-xl font-semibold text-ink mb-3">3. Persyaratan Penggunaan</h2>
               <p>Untuk menggunakan SidangAI, Anda harus:</p>
               <ul className="list-disc list-inside space-y-2 ml-4 mt-3">
-                <li>Memiliki API key dari OpenRouter milik sendiri</li>
+                <li>Mode gratis tanpa API key dibatasi pemakaian per jam. API key OpenRouter hanya perlu untuk mode key sendiri</li>
                 <li>Menggunakan browser modern yang mendukung Web Speech API</li>
-                <li>Bertanggung jawab atas keamanan API key Anda sendiri</li>
+                <li>Bertanggung jawab atas keamanan API key Anda sendiri bila memakai mode key sendiri</li>
               </ul>
             </section>
 

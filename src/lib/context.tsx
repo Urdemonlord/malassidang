@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useReducer, useEffect, useCallback, useState } from 'react';
-import type { AIModel, ExaminerPersona, Message, SimulationSession, SessionFeedback } from './types';
+import type { AIMode, AIModel, ExaminerPersona, Message, SimulationSession, SessionFeedback } from './types';
 import { DEFAULT_PERSONAS, AVAILABLE_MODELS, DEFAULT_MODEL_ID } from './config';
 import * as storage from './storage';
 
@@ -17,6 +17,7 @@ interface AppState {
 
   // Settings
   selectedModel: string;
+  mode: AIMode;
 
   // UI State
   isLoading: boolean;
@@ -37,6 +38,7 @@ type AppAction =
   | { type: 'SET_MESSAGES'; payload: Message[] }
   | { type: 'ADD_MESSAGE'; payload: Message }
   | { type: 'SELECT_MODEL'; payload: string }
+  | { type: 'SET_MODE'; payload: AIMode }
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'SET_ERROR'; payload: string | null }
   | { type: 'SET_LISTENING'; payload: boolean }
@@ -50,6 +52,7 @@ const initialState: AppState = {
   currentSession: null,
   messages: [],
   selectedModel: DEFAULT_MODEL_ID,
+  mode: 'meowlabs',
   isLoading: false,
   error: null,
   isListening: false,
@@ -75,6 +78,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, messages: [...state.messages, action.payload] };
     case 'SELECT_MODEL':
       return { ...state, selectedModel: action.payload };
+    case 'SET_MODE':
+      return { ...state, mode: action.payload };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
     case 'SET_ERROR':
@@ -110,6 +115,7 @@ interface AppContextValue {
   addMessage: (message: Message) => void;
   // Model actions
   selectModel: (modelId: string) => void;
+  setMode: (mode: AIMode) => void;
   // UI actions
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
@@ -134,6 +140,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const savedModel = storage.getSelectedModel();
     dispatch({ type: 'SELECT_MODEL', payload: savedModel });
+    dispatch({ type: 'SET_MODE', payload: storage.getAIMode() });
 
     // Refresh the free model list from the live OpenRouter catalogue.
     // Free models rotate often. A static list rots. On failure the
@@ -234,6 +241,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     storage.setSelectedModel(modelId);
   }, []);
 
+  const setMode = useCallback((mode: AIMode) => {
+    dispatch({ type: 'SET_MODE', payload: mode });
+    storage.setAIMode(mode);
+  }, []);
+
   // ==================== UI ACTIONS ====================
   const setLoading = useCallback((loading: boolean) => {
     dispatch({ type: 'SET_LOADING', payload: loading });
@@ -263,6 +275,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearSession,
     addMessage,
     selectModel,
+    setMode,
     setLoading,
     setError,
     setListening,

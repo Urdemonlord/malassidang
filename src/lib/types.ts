@@ -151,12 +151,17 @@ export interface OpenRouterResponse {
   };
 }
 
+// 'meowlabs': gratis tanpa API key, mesin Meow Labs yang memilih model.
+// 'byok': API key OpenRouter milik pengguna sendiri.
+export type AIMode = 'meowlabs' | 'byok';
+
 // ==================== STORAGE KEYS ====================
 export const STORAGE_KEYS = {
   PERSONAS: 'sidang-personas',
   SESSIONS: 'sidang-sessions',
   SELECTED_MODEL: 'sidang-selected-model',
   SETTINGS: 'sidang-settings',
+  AI_MODE: 'sidang-ai-mode',
 } as const;
 
 // ==================== FIELDS OF STUDY ====================

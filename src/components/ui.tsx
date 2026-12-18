@@ -239,7 +239,7 @@ export function SiteFooter() {
         <div>
           <Logo />
           <p className="mt-3 max-w-sm text-sm text-secondary">
-            Latihan sidang skripsi dengan AI penguji. Gratis dengan API key OpenRouter kamu
+            Latihan sidang skripsi dengan AI penguji. Gratis tanpa API key, atau pakai API key OpenRouter kamu
             sendiri. Tanpa akun. Data tersimpan lokal di browser.
           </p>
         </div>
@@ -283,6 +283,51 @@ export function PageShell({
         <div className="mt-8">{children}</div>
       </main>
       <SiteFooter />
+    </div>
+  );
+}
+
+export function ModeSelect({
+  mode,
+  onChange,
+}: {
+  mode: 'meowlabs' | 'byok';
+  onChange: (mode: 'meowlabs' | 'byok') => void;
+}) {
+  const options = [
+    {
+      value: 'meowlabs' as const,
+      title: 'Gratis tanpa API key (mesin Meow Labs)',
+      desc: 'Langsung pakai. Model dipilih server dan ada batas pemakaian per jam.',
+    },
+    {
+      value: 'byok' as const,
+      title: 'API key OpenRouter sendiri',
+      desc: 'Kamu memilih model sendiri. Key hanya tersimpan di browser ini.',
+    },
+  ];
+  return (
+    <div className="rounded-[10px] border border-line bg-surface p-5">
+      <p className="text-sm font-medium text-ink">Mesin AI</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Mesin AI">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={mode === option.value}
+            onClick={() => onChange(option.value)}
+            className={`min-h-[44px] rounded-[10px] border p-4 text-left transition-colors ${
+              mode === option.value
+                ? 'border-primary bg-[#F2F7FF]'
+                : 'border-line hover:border-primary'
+            }`}
+          >
+            <span className="block text-sm font-semibold text-ink">{option.title}</span>
+            <span className="mt-1 block text-xs text-secondary">{option.desc}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

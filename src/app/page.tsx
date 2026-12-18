@@ -45,7 +45,7 @@ const features = [
 ];
 
 const honestFacts = [
-  { value: 'Gratis', label: 'Dengan API key OpenRouter kamu sendiri' },
+  { value: 'Gratis', label: 'Tanpa API key, mesin Meow Labs' },
   { value: 'Tanpa akun', label: 'Tidak ada pendaftaran di SidangAI' },
   { value: 'Lokal', label: 'Data tersimpan di browser kamu' },
   { value: '6 persona', label: 'Karakter penguji siap pakai' },
@@ -76,17 +76,17 @@ const faqs = [
   {
     question: 'Apakah SidangAI gratis?',
     answer:
-      'Gratis dengan API key OpenRouter kamu sendiri. SidangAI tidak memungut biaya dan tidak punya akun berbayar. Kamu memilih model gratis di OpenRouter, atau model berbayar yang memakai saldo key kamu sendiri.',
+      'Gratis. Mode bawaan memakai mesin Meow Labs, tanpa API key, dengan batas pemakaian per jam dan model yang dipilih server. Kalau mau memilih model sendiri, pakai API key OpenRouter kamu. SidangAI tidak memungut biaya dan tidak punya akun berbayar.',
   },
   {
-    question: 'Bagaimana cara mendapatkan API key?',
+    question: 'Apakah saya harus punya API key?',
     answer:
-      'Daftar di openrouter.ai, lalu buat key di halaman Keys. Langkah lengkap ada di bagian Cara Kerja di halaman ini.',
+      'Tidak. Mode gratis tanpa API key langsung bisa dipakai. API key OpenRouter hanya perlu kalau kamu mau memilih model sendiri, misalnya model berbayar dengan saldo key kamu.',
   },
   {
     question: 'Apakah data skripsi saya aman?',
     answer:
-      'Dokumen dan riwayat tersimpan lokal di browser kamu. Isi yang kamu kirim untuk simulasi diteruskan ke OpenRouter dengan key kamu. SidangAI tidak punya server penyimpanan.',
+      'Dokumen dan riwayat tersimpan lokal di browser kamu. Pada mode gratis, isi yang kamu kirim diteruskan ke mesin Meow Labs untuk dijawab AI, tanpa disimpan sebagai riwayat di server. Pada mode API key sendiri, isi diteruskan langsung ke OpenRouter dengan key kamu.',
   },
   {
     question: 'Bidang studi apa saja yang didukung?',
@@ -359,7 +359,7 @@ export default function HomePage() {
           <SectionHeading
             index="04"
             label="Cara Kerja"
-            note="Satu key OpenRouter gratis. Lima langkah, sekali saja."
+            note="Mode gratis langsung jalan tanpa API key. Langkah di bawah hanya untuk yang mau pakai key sendiri."
           />
           <ol className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {apiKeySteps.map((step, i) => (
@@ -384,8 +384,9 @@ export default function HomePage() {
             ))}
           </ol>
           <p className="mt-4 text-sm text-secondary">
-            Pilih model gratis di halaman Simulasi agar latihan tidak memakai saldo. Daftar model
-            gratis diperbarui langsung dari katalog OpenRouter.
+            Di halaman Simulasi, mode gratis tanpa API key adalah bawaan. Mode API key sendiri
+            membuka pilihan model OpenRouter, dan daftar model gratisnya diperbarui langsung dari
+            katalog OpenRouter.
           </p>
         </section>
 
@@ -432,7 +433,7 @@ export default function HomePage() {
                 Mulai Simulasi
                 <Icon name="arrow-right" className="h-4 w-4" />
               </Link>
-              <p className="mt-2 text-xs text-white/60">Gratis dengan API key kamu sendiri.</p>
+              <p className="mt-2 text-xs text-white/60">Gratis tanpa API key. Langsung mulai.</p>
             </div>
           </div>
         </section>
