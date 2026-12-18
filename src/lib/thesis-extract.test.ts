@@ -72,3 +72,51 @@ Dosis obat diukur, farmasi klinis dan apoteker terlibat dalam evaluasi sediaan.`
     expect(meta.title).toBeUndefined();
   });
 });
+
+describe('detectField word boundary dan format program studi', () => {
+  it('substring di dalam kata lain tidak memicu bidang', () => {
+    // Kata kunci hanya muncul sebagai substring di dalam kata lain.
+    // Cara lama (split substring) memberi Pertanian skor di atas ambang.
+    const text = `Catatan harian. Ia menghukum dan penghukuman itu berat.
+Kepetanian, kepertanian, kepupukan, kepanenan, kelahanan, kepadian,
+terpasal, kepasalan, keguruan, kesastraan, pengauditan bukan istilah.`;
+    expect(extractThesisMeta(text).fieldOfStudy).toBeUndefined();
+  });
+
+  it('akhiran -nya tetap dihitung kata yang sama', () => {
+    const text = `ABSTRAK
+Formulasinya diuji, sediaannya stabil, dosis obatnya terukur.
+Farmasinya jelas, apotekernya terlibat, ekstraknya pekat, tabletnya lolos.`;
+    expect(extractThesisMeta(text).fieldOfStudy).toBe('Farmasi');
+  });
+
+  it('format Program Studi titik dua', () => {
+    const text = `SKRIPSI
+ANALISIS SISTEM ANTRIAN LAYANAN AKADEMIK KAMPUS
+Oleh
+Dewi Lestari
+Program Studi: Sistem Informasi
+Universitas Muhammadiyah Semarang`;
+    expect(extractThesisMeta(text).fieldOfStudy).toBe('Sistem Informasi');
+  });
+
+  it('format Program Studi S1 tanpa titik dua', () => {
+    const text = `SKRIPSI
+PENGARUH HARGA TERHADAP KEPUTUSAN PEMBELIAN KONSUMEN
+Oleh
+Andi Pratama
+Program Studi S1 Manajemen
+Universitas Muhammadiyah Semarang`;
+    expect(extractThesisMeta(text).fieldOfStudy).toBe('Manajemen');
+  });
+
+  it('format Prodi S2 titik dua', () => {
+    const text = `TESIS
+MODEL PEMBELAJARAN BERBASIS PROYEK DI SEKOLAH DASAR
+Oleh
+Rina Amelia
+Prodi S2: Pendidikan
+Universitas Negeri Semarang`;
+    expect(extractThesisMeta(text).fieldOfStudy).toBe('Pendidikan');
+  });
+});

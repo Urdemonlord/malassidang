@@ -10,6 +10,7 @@ import { validateThesisInput } from '@/lib/validation';
 import { sendMessage, generateInitialPrompt, generateFeedbackPrompt } from '@/lib/openrouter';
 import { extractTextFromFile } from '@/lib/document';
 import { extractThesisMeta } from '@/lib/thesis-extract';
+import { canAutoFill } from '@/lib/autofill';
 import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
@@ -40,6 +41,9 @@ export default function SimulationPage() {
   const [evaluationFailed, setEvaluationFailed] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [autoFilled, setAutoFilled] = useState<string[]>([]);
+  // Nilai hasil auto-fill terakhir per field. Upload dokumen baru boleh
+  // menimpa field yang isinya masih persis nilai ini, bukan ketikan manual.
+  const autoFilledValues = useRef<{ title?: string; fieldOfStudy?: string }>({});
   const [isExtracting, setIsExtracting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,12 +121,14 @@ export default function SimulationPage() {
 
       const meta = extractThesisMeta(text);
       const filled: string[] = [];
-      if (meta.title && !thesisTitle) {
+      if (meta.title && canAutoFill(thesisTitle, autoFilledValues.current.title)) {
         setThesisTitle(meta.title);
+        autoFilledValues.current.title = meta.title;
         filled.push('judul');
       }
-      if (meta.fieldOfStudy && !fieldOfStudy) {
+      if (meta.fieldOfStudy && canAutoFill(fieldOfStudy, autoFilledValues.current.fieldOfStudy)) {
         setFieldOfStudy(meta.fieldOfStudy);
+        autoFilledValues.current.fieldOfStudy = meta.fieldOfStudy;
         filled.push('bidang studi');
       }
       setAutoFilled(filled);
@@ -452,7 +458,7 @@ export default function SimulationPage() {
                   id="thesis-title"
                   type="text"
                   value={thesisTitle}
-                  onChange={(e) => { setThesisTitle(e.target.value); setAutoFilled((f) => f.filter((x) => x !== 'judul')); }}
+                  onChange={(e) => { setThesisTitle(e.target.value); if (e.target.value !== autoFilledValues.current.title) autoFilledValues.current.title = undefined; setAutoFilled((f) => f.filter((x) => x !== 'judul')); }}
                   className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.title ? 'border-danger' : 'border-line focus:border-primary'}`}
                   placeholder="Masukkan judul penelitian Anda"
                 />
@@ -464,7 +470,7 @@ export default function SimulationPage() {
                 <select
                   id="field-of-study"
                   value={fieldOfStudy}
-                  onChange={(e) => { setFieldOfStudy(e.target.value); setAutoFilled((f) => f.filter((x) => x !== 'bidang studi')); }}
+                  onChange={(e) => { setFieldOfStudy(e.target.value); if (e.target.value !== autoFilledValues.current.fieldOfStudy) autoFilledValues.current.fieldOfStudy = undefined; setAutoFilled((f) => f.filter((x) => x !== 'bidang studi')); }}
                   className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.fieldOfStudy ? 'border-danger' : 'border-line focus:border-primary'}`}
                 >
                   <option value="">Pilih bidang studi</option>
