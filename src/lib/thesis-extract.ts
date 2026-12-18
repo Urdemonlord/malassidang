@@ -95,17 +95,37 @@ const FIELD_KEYWORDS: Record<FieldOfStudy, string[]> = {
   Pertanian: ['pertanian', 'petani', 'tanaman', 'pupuk', 'panen', 'lahan', 'padi', 'budidaya'],
 };
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Hitung kemunculan kata kunci sebagai kata utuh, bukan substring.
+// 'hukum' tidak boleh match di 'menghukum' atau 'penghukuman'.
+// akhiran posesif -nya/-ku/-mu tetap ditangkap karena itu kata yang sama.
+function countKeyword(head: string, kw: string): number {
+  const pattern = escapeRegExp(kw).replace(/ /g, '\\s+');
+  const re = new RegExp(`\\b${pattern}(?:nya|ku|mu)?\\b`, 'g');
+  return head.match(re)?.length ?? 0;
+}
+
 function detectField(text: string): FieldOfStudy | undefined {
   const head = text.slice(0, 20000).toLowerCase();
   const scores = new Map<FieldOfStudy, number>();
 
   for (const field of FIELDS_OF_STUDY) {
     let score = 0;
+    const fieldPattern = escapeRegExp(field.toLowerCase()).replace(/ /g, '\\s+');
     // Penanda program studi eksplisit adalah bukti terkuat.
-    if (new RegExp(`(program studi|prodi|jurusan)\\s+${field.toLowerCase()}`).test(head)) score += 10;
-    if (head.includes(`fakultas ${field.toLowerCase()}`)) score += 6;
+    // Terima "Program Studi: X", "Program Studi S1 X", "Prodi S2: X".
+    if (
+      new RegExp(
+        `(?:program studi|prodi|jurusan)\\s*[:\\-]?\\s*(?:s[123]|d[34])?\\s*[:\\-]?\\s*${fieldPattern}\\b`
+      ).test(head)
+    )
+      score += 10;
+    if (new RegExp(`\\bfakultas\\s+${fieldPattern}\\b`).test(head)) score += 6;
     for (const kw of FIELD_KEYWORDS[field]) {
-      const count = head.split(kw).length - 1;
+      const count = countKeyword(head, kw);
       score += Math.min(count, 3) * (kw.includes(' ') ? 2 : 1);
     }
     scores.set(field, score);

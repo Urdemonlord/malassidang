@@ -1,5 +1,71 @@
 import type { DocumentError } from './types';
 
+export interface PdfTextItem {
+  x: number;
+  y: number;
+  width?: number;
+  str: string;
+}
+
+// Celah antar item lebih besar dari ini dianggap batas kolom, bukan spasi kata.
+// Spasi kata dan justifikasi umumnya di bawah 15pt, celah kolom di atas 30pt.
+const COLUMN_GAP = 28;
+
+interface Segment {
+  x: number;
+  y: number;
+  text: string;
+}
+
+/**
+ * Kelompokkan item teks PDF jadi baris.
+ * Item dua kolom pada Y sama tidak diinterleave kiri-kanan: segmen yang
+ * terpisah celah besar jadi baris sendiri, dan bila batas kolom konsisten
+ * di banyak baris, kolom kiri dikeluarkan utuh sebelum kolom kanan.
+ */
+export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
+  const rows = new Map<number, PdfTextItem[]>();
+  for (const item of items) {
+    if (!item.str.trim()) continue;
+    const y = Math.round(item.y);
+    const row = rows.get(y) ?? [];
+    row.push(item);
+    rows.set(y, row);
+  }
+
+  const segments: Segment[] = [];
+  for (const [y, parts] of rows) {
+    const sorted = [...parts].sort((a, b) => a.x - b.x);
+    let current: PdfTextItem[] = [sorted[0]];
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1];
+      const prevEnd = prev.x + (prev.width ?? prev.str.length * 5);
+      if (sorted[i].x - prevEnd > COLUMN_GAP) {
+        segments.push({ x: current[0].x, y, text: current.map((p) => p.str).join(' ') });
+        current = [sorted[i]];
+      } else {
+        current.push(sorted[i]);
+      }
+    }
+    segments.push({ x: current[0].x, y, text: current.map((p) => p.str).join(' ') });
+  }
+
+  // Batas kolom konsisten: banyak segmen mulai jauh di kanan margin kiri.
+  const starts = segments.map((s) => s.x).sort((a, b) => a - b);
+  const leftMargin = starts[0] ?? 0;
+  const rightStarts = starts.filter((x) => x - leftMargin > 120);
+  const hasColumns = rightStarts.length >= 3;
+  if (!hasColumns) {
+    return segments.sort((a, b) => b.y - a.y || a.x - b.x).map((s) => s.text);
+  }
+
+  const splitX = rightStarts[Math.floor(rightStarts.length / 2)] - 20;
+  const left = segments.filter((s) => s.x < splitX).sort((a, b) => b.y - a.y);
+  const right = segments.filter((s) => s.x >= splitX).sort((a, b) => b.y - a.y);
+  return [...left, ...right].map((s) => s.text);
+}
+
+
 /**
  * Extract text from DOCX file using mammoth
  */
@@ -54,20 +120,14 @@ export async function extractTextFromPDF(file: File): Promise<string> {
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
-      // Kelompokkan item per baris dari koordinat Y. Menggabung semua
+      // Kelompokkan item per baris dari koordinat. Menggabung semua
       // dengan spasi menghapus struktur sampul, judul tidak bisa ditebak.
-      const rows = new Map<number, { x: number; str: string }[]>();
+      const items: PdfTextItem[] = [];
       for (const item of textContent.items) {
         if (!('str' in item) || !item.str.trim()) continue;
-        const y = Math.round(item.transform[5]);
-        const row = rows.get(y) ?? [];
-        row.push({ x: item.transform[4], str: item.str });
-        rows.set(y, row);
+        items.push({ x: item.transform[4], y: item.transform[5], width: item.width, str: item.str });
       }
-      const pageText = [...rows.entries()]
-        .sort((a, b) => b[0] - a[0])
-        .map(([, parts]) => parts.sort((a, b) => a.x - b.x).map((p) => p.str).join(' '))
-        .join('\n');
+      const pageText = groupPdfItemsIntoLines(items).join('\n');
       fullText += pageText + '\n\n';
     }
 
