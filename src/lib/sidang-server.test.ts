@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateMessages, createRateLimiter, MAX_MESSAGES, MAX_TOTAL_CHARS } from '../../server/server.mjs';
+import { validateMessages, createRateLimiter, MAX_MESSAGES, MAX_TOTAL_CHARS, validateTts, splitTtsChunks, MAX_TTS_CHARS } from '../../server/server.mjs';
 
 describe('validateMessages', () => {
   it('menerima pesan valid', () => {
@@ -68,5 +68,28 @@ describe('createRateLimiter', () => {
     expect(limiter.allow('1.2.3.4', 0)).toBe(true);
     expect(limiter.allow('1.2.3.4', 1000)).toBe(false);
     expect(limiter.allow('1.2.3.4', 3600000)).toBe(true);
+  });
+});
+
+describe('validateTts dan splitTtsChunks', () => {
+  it('menerima teks valid dan merapikan spasi', () => {
+    expect(validateTts({ text: '  Halo   penguji. ' })).toEqual({ ok: true, text: 'Halo penguji.' });
+  });
+  it('menolak kosong, bukan string, dan di atas batas', () => {
+    expect(validateTts({ text: ' ' }).ok).toBe(false);
+    expect(validateTts({ text: 42 }).ok).toBe(false);
+    expect(validateTts({ text: 'a'.repeat(MAX_TTS_CHARS + 1) }).ok).toBe(false);
+    expect(validateTts(null).ok).toBe(false);
+  });
+  it('memecah di bawah batas upstream tanpa memotong kata', () => {
+    const text = `Jelaskan metode Anda. ${'Bagaimana Anda menjamin validitas data dan reliabilitas instrumen penelitian ini, '.repeat(8)}Jawab singkat.`;
+    const chunks = splitTtsChunks(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(181);
+    expect(chunks.join(' ')).toContain('Jawab singkat.');
+  });
+  it('teks pendek satu potongan, kosong tidak ada potongan', () => {
+    expect(splitTtsChunks('Halo.')).toEqual(['Halo.']);
+    expect(splitTtsChunks('   ')).toEqual([]);
   });
 });

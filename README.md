@@ -56,7 +56,11 @@ npm start       # jalankan build produksi
 
 `server/server.mjs` adalah mesin mode gratis. Node tanpa dependensi
 eksternal. Ia menerima `POST /chat`, membatasi pemakaian per IP, lalu
-meneruskan ke 9Router di host yang sama.
+meneruskan ke 9Router di host yang sama. Ia juga menerima
+`POST /tts` berisi teks pertanyaan maksimal 1000 karakter dan
+mengembalikan MP3 suara penguji Bahasa Indonesia, dipakai mode
+gratis maupun mode API key sendiri. Reverse proxy perlu meneruskan
+`api.meowlabs.id/sidang/tts` ke `POST /tts` server ini.
 
 ```bash
 NINEROUTER_KEY=... node server/server.mjs   # PORT bawaan 3140

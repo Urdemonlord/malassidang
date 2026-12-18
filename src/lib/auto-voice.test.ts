@@ -87,21 +87,6 @@ describe('shouldAutoListen', () => {
 
 // --- Siklus penuh dengan mock TTS dan recognition ---
 
-class MockUtterance {
-  text: string;
-  lang = '';
-  rate = 1;
-  pitch = 1;
-  volume = 1;
-  voice: SpeechSynthesisVoice | null = null;
-  onstart: (() => void) | null = null;
-  onend: (() => void) | null = null;
-  onerror: ((e: { error: string }) => void) | null = null;
-  constructor(text: string) {
-    this.text = text;
-  }
-}
-
 class MockRecognition {
   static instances: MockRecognition[] = [];
   continuous = false;
@@ -127,26 +112,31 @@ describe('siklus otomatis penuh, mock TTS dan recognition', () => {
   });
 
   it('pertanyaan selesai, mic menyala, interim, hening, terkirim', async () => {
-    const utterances: MockUtterance[] = [];
-    const synth = {
-      speaking: false,
-      pending: false,
-      speak: vi.fn((u: MockUtterance) => utterances.push(u)),
-      cancel: vi.fn(),
-      resume: vi.fn(),
-      getVoices: vi.fn(() => []),
-    };
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = ''; preload = ''; currentTime = 0; paused = true; ended = false;
+      onplaying: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play = vi.fn(async () => { this.paused = false; this.onplaying?.(); });
+      pause = vi.fn(); load = vi.fn(); removeAttribute = vi.fn();
+      constructor() { MockAudio.instances.push(this); }
+    }
+    const okFetch = vi.fn(async () => ({
+      ok: true,
+      blob: async () => new Blob(['mp3'], { type: 'audio/mpeg' }),
+    })) as unknown as typeof fetch;
     MockRecognition.instances = [];
     Object.defineProperty(globalThis, 'window', {
-      value: { speechSynthesis: synth, webkitSpeechRecognition: MockRecognition },
+      value: { webkitSpeechRecognition: MockRecognition },
       writable: true,
       configurable: true,
     });
-    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
-      value: MockUtterance,
-      writable: true,
-      configurable: true,
+    Object.defineProperty(globalThis, 'Audio', {
+      value: MockAudio, writable: true, configurable: true,
     });
+    URL.createObjectURL = vi.fn(() => 'blob:mock-audio');
+    URL.revokeObjectURL = vi.fn();
 
     const sent: string[] = [];
     let autoState = createAutoSendState();
@@ -176,10 +166,11 @@ describe('siklus otomatis penuh, mock TTS dan recognition', () => {
           });
         }
       },
-    });
+    }, okFetch);
     expect(MockRecognition.instances).toHaveLength(0);
-    utterances[0].onstart?.();
-    utterances[0].onend?.();
+    await vi.waitFor(() => expect(MockAudio.instances[0].play).toHaveBeenCalled());
+    expect(MockRecognition.instances).toHaveLength(0);
+    MockAudio.instances[0].onended?.();
     await expect(speaking).resolves.toBe(true);
     expect(MockRecognition.instances).toHaveLength(1);
     const rec = MockRecognition.instances[0];
