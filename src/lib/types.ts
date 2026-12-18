@@ -173,6 +173,7 @@ export const FIELDS_OF_STUDY = [
   'Teknik Elektro',
   'Sastra',
   'Pendidikan',
+  'Pertanian',
 ] as const;
 
 export const QUESTION_CATEGORIES = ['metodologi', 'teori', 'hasil', 'saran', 'umum'] as const;
