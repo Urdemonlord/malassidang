@@ -285,3 +285,103 @@ describe('speakIndonesian utama MP3 server dengan mock Audio', () => {
     expect((okFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
   });
 });
+
+describe('rekaman MediaRecorder + transkrip server, siklus penuh', () => {
+  class MockRecorder {
+    static instances: MockRecorder[] = [];
+    static isTypeSupported = (mime: string) => mime.startsWith('audio/webm');
+    state = 'inactive';
+    mimeType: string;
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_stream: unknown, options?: { mimeType?: string }) {
+      this.mimeType = options?.mimeType || 'audio/webm';
+      MockRecorder.instances.push(this);
+    }
+    start = vi.fn(() => { this.state = 'recording'; });
+    stop = vi.fn(() => {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: new Blob(['audio-jawaban'], { type: this.mimeType }) });
+      this.onstop?.();
+    });
+  }
+
+  it('suara lalu hening: berhenti sendiri, transkrip masuk', async () => {
+    const { startRecording } = await import('./voice');
+    vi.useFakeTimers();
+    let level = 0.5;
+    const analyser = {
+      fftSize: 4,
+      getByteTimeDomainData: (samples: Uint8Array) => {
+        // level 0.5 berarti sampel jauh dari tengah, 0 berarti hening.
+        samples.fill(level > 0.1 ? 220 : 128);
+      },
+    };
+    class MockAudioContext {
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+      createAnalyser = () => analyser;
+      close = vi.fn(async () => undefined);
+    }
+    const track = { stop: vi.fn() };
+    const stream = { getTracks: () => [track] } as unknown as MediaStream;
+    const sttFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ text: 'Penelitian saya tentang perpustakaan desa.' }),
+    })) as unknown as typeof fetch;
+    const onResult = vi.fn();
+    const onLevel = vi.fn();
+    const onTranscribing = vi.fn();
+    const onEnd = vi.fn();
+    Object.defineProperty(globalThis, 'window', { value: {}, writable: true, configurable: true });
+
+    await startRecording(
+      { onResult, onLevel, onTranscribing, onError: vi.fn(), onEnd },
+      {
+        fetchImpl: sttFetch,
+        getUserMedia: async () => stream,
+        MediaRecorderCtor: MockRecorder as unknown as typeof MediaRecorder,
+        AudioContextCtor: MockAudioContext as unknown as typeof AudioContext,
+      }
+    );
+    const recorder = MockRecorder.instances[MockRecorder.instances.length - 1];
+    expect(recorder.start).toHaveBeenCalled();
+    expect(recorder.mimeType).toContain('audio/webm');
+
+    // Bicara 1 detik, level asli bergerak.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onLevel.mock.calls.some(([l]) => l > 0.1)).toBe(true);
+    expect(onResult).not.toHaveBeenCalled();
+
+    // Hening 2,5 detik, rekaman berhenti dan ditranskrip sendiri.
+    level = 0;
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(recorder.stop).toHaveBeenCalled();
+    expect(onTranscribing).toHaveBeenCalled();
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith('Penelitian saya tentang perpustakaan desa.'));
+    expect(onEnd).toHaveBeenCalled();
+    expect(track.stop).toHaveBeenCalled();
+    const [url, init] = (sttFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe('https://api.meowlabs.id/sidang/stt');
+    const body = JSON.parse((init as { body: string }).body);
+    expect(body.mimeType).toContain('audio/webm');
+    expect(atob(body.audio)).toBe('audio-jawaban');
+    vi.useRealTimers();
+  });
+
+  it('izin ditolak jadi pesan jelas, tidak merekam', async () => {
+    const { startRecording } = await import('./voice');
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+    await startRecording(
+      { onResult: vi.fn(), onError, onEnd },
+      {
+        getUserMedia: async () => { throw new Error('denied'); },
+        MediaRecorderCtor: MockRecorder as unknown as typeof MediaRecorder,
+      }
+    );
+    expect(onError.mock.calls[0][0].type).toBe('PERMISSION_DENIED');
+    expect(onError.mock.calls[0][0].message).toContain('Izin mikrofon ditolak');
+    expect(onEnd).toHaveBeenCalled();
+  });
+});

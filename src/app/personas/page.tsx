@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useApp } from '@/lib/context';
 import { validatePersona } from '@/lib/validation';
 import { PERSONA_TEMPLATES } from '@/lib/config';
-import type { ExaminerPersona } from '@/lib/types';
+import type { ExaminerPersona, PersonaGender } from '@/lib/types';
+import { resolvePersonaGender } from '@/lib/persona';
 import { Monogram } from '@/components/ui';
 
 export default function PersonasPage() {
@@ -14,6 +15,7 @@ export default function PersonasPage() {
   const [editingPersona, setEditingPersona] = useState<ExaminerPersona | null>(null);
 
   const [name, setName] = useState('');
+  const [gender, setGender] = useState<PersonaGender>('female');
   const [description, setDescription] = useState('');
   const [avatar, setAvatar] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
@@ -22,12 +24,12 @@ export default function PersonasPage() {
   const customPersonas = state.personas.filter((p) => p.isCustom);
 
   const resetForm = () => {
-    setName(''); setDescription(''); setAvatar(''); setSystemPrompt(''); setErrors({}); setEditingPersona(null);
+    setName(''); setGender('female'); setDescription(''); setAvatar(''); setSystemPrompt(''); setErrors({}); setEditingPersona(null);
   };
 
   const handleEdit = (persona: ExaminerPersona) => {
     setEditingPersona(persona);
-    setName(persona.name); setDescription(persona.description); setAvatar(persona.avatar); setSystemPrompt(persona.systemPrompt);
+    setName(persona.name); setGender(resolvePersonaGender(persona)); setDescription(persona.description); setAvatar(persona.avatar); setSystemPrompt(persona.systemPrompt);
     setShowForm(true);
   };
 
@@ -48,7 +50,7 @@ export default function PersonasPage() {
     const now = new Date().toISOString();
     const persona: ExaminerPersona = {
       id: editingPersona?.id || `custom-${Date.now()}`,
-      name: name.trim(), description: description.trim(), avatar, type: 'custom',
+      name: name.trim(), gender, description: description.trim(), avatar, type: 'custom',
       systemPrompt: systemPrompt.trim(), isCustom: true,
       createdAt: editingPersona?.createdAt || now, updatedAt: now,
     };
@@ -88,6 +90,20 @@ export default function PersonasPage() {
                   placeholder="Contoh: Dosen Pembimbing Galak"
                 />
                 {errors.name && <p className="mt-1 text-sm text-danger">{errors.name}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="persona-gender" className="block text-sm font-medium text-secondary mb-2">Suara Penguji *</label>
+                <select
+                  id="persona-gender"
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as PersonaGender)}
+                  className="w-full px-4 py-3 bg-paper border border-line rounded-lg text-ink focus:outline-none focus:border-primary"
+                >
+                  <option value="female">Perempuan</option>
+                  <option value="male">Laki-laki</option>
+                </select>
+                <p className="mt-1 text-xs text-muted">Suara penguji mengikuti pilihan ini.</p>
               </div>
 
               <div>
@@ -148,7 +164,7 @@ export default function PersonasPage() {
                       <Monogram name={persona.name} size="lg" />
                       <div>
                         <h3 className="font-semibold text-ink">{persona.name}</h3>
-                        <p className="text-sm text-secondary line-clamp-1">{persona.description || persona.systemPrompt.slice(0, 50) + '...'}</p>
+                        <p className="text-sm text-secondary line-clamp-1">{resolvePersonaGender(persona) === 'male' ? 'Suara laki-laki' : 'Suara perempuan'}{persona.description ? ` • ${persona.description}` : ''}</p>
                       </div>
                     </div>
                     <div className="flex gap-2">

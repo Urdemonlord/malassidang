@@ -24,7 +24,7 @@ kamu sendiri.
 ## Fitur
 
 - Simulasi sidang dengan 6 persona penguji bawaan, plus persona custom.
-- Input suara dan suara penguji lewat Web Speech API, dengan jawaban teks sebagai cadangan.
+- Input suara direkam lalu ditranskrip server, suara penguji dari server sesuai gender persona, jawaban teks sebagai cadangan.
 - Upload skripsi PDF, DOCX, atau TXT, atau paste abstrak.
 - Evaluasi akhir sesi dari transkrip. Jika evaluasi gagal, aplikasi mengatakannya. Skor tidak dikarang.
 - Review dokumen per bagian.
@@ -58,9 +58,15 @@ npm start       # jalankan build produksi
 eksternal. Ia menerima `POST /chat`, membatasi pemakaian per IP, lalu
 meneruskan ke 9Router di host yang sama. Ia juga menerima
 `POST /tts` berisi teks pertanyaan maksimal 1000 karakter dan
-mengembalikan MP3 suara penguji Bahasa Indonesia, dipakai mode
-gratis maupun mode API key sendiri. Reverse proxy perlu meneruskan
-`api.meowlabs.id/sidang/tts` ke `POST /tts` server ini.
+gender persona, mengembalikan MP3 suara penguji Bahasa Indonesia
+sesuai gender, dipakai mode gratis maupun mode API key sendiri.
+Mesin utama Edge TTS, Ardi untuk laki-laki dan Gadis untuk
+perempuan, dengan Google TTS sebagai cadangan. Header
+`X-Tts-Engine` memberi tahu frontend mesin yang dipakai.
+`POST /stt` menerima rekaman jawaban base64 maksimal 8 MB dan
+mengembalikan transkrip dari Whisper lewat 9Router. Reverse proxy
+perlu meneruskan `api.meowlabs.id/sidang/tts` ke `POST /tts` dan
+`api.meowlabs.id/sidang/stt` ke `POST /stt` server ini.
 
 ```bash
 NINEROUTER_KEY=... node server/server.mjs   # PORT bawaan 3140

@@ -12,7 +12,8 @@ import { extractTextFromFile } from '@/lib/document';
 import { extractThesisMeta } from '@/lib/thesis-extract';
 import { canAutoFill } from '@/lib/autofill';
 import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/lib/thesis-context';
-import { isVoiceSupported, requestMicPermission, speakIndonesian, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
+import { cancelRecording, finishRecording, isVoiceSupported, requestMicPermission, speakIndonesian, startRecording, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
+import { resolvePersonaGender } from '@/lib/persona';
 import { autoSendDecision, autoSendRemainingMs, cancelAutoSend, createAutoSendState, recordTranscript, shouldAutoListen, SILENCE_MS } from '@/lib/auto-voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
@@ -49,11 +50,13 @@ export default function SimulationPage() {
   const [isExtracting, setIsExtracting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [voiceSupport, setVoiceSupport] = useState({ tts: false, stt: false });
+  const [voiceSupport, setVoiceSupport] = useState({ tts: false, stt: false, recorder: false });
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [micStarting, setMicStarting] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const micPermissionAsked = useRef(false);
@@ -73,6 +76,9 @@ export default function SimulationPage() {
   const [transcript, setTranscript] = useState('');
   const [rightTab, setRightTab] = useState<'transkrip' | 'catatan'>('transkrip');
   const [notes, setNotes] = useState('');
+  // Input suara utama rekaman + transkrip server. SpeechRecognition
+  // hanya cadangan bila MediaRecorder tidak ada.
+  const voiceInputSupported = voiceSupport.recorder || voiceSupport.stt;
 
   useEffect(() => {
     const savedKey = localStorage.getItem('openrouter-api-key');
@@ -129,7 +135,7 @@ export default function SimulationPage() {
   };
 
   const beginListening = async (interruptSpeech: boolean) => {
-    if (!voiceSupport.stt) {
+    if (!voiceInputSupported) {
       setVoiceError('Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.');
       return;
     }
@@ -163,42 +169,77 @@ export default function SimulationPage() {
     setAutoCountdownMs(null);
     setTranscript('');
     setInputMessage('');
+    setMicLevel(0);
     listeningRef.current = true;
+
+    const handleVoiceError = (error: { type: string; message: string }) => {
+      if (autoVoiceRef.current && error.message.startsWith('Suara tidak terdengar')) return;
+      setVoiceError(error.message);
+      if (error.type === 'PERMISSION_DENIED') {
+        micPermissionDenied.current = true;
+        autoBlockedRef.current = true;
+      }
+    };
+    const handleVoiceEnd = () => {
+      listeningRef.current = false;
+      setMicStarting(false);
+      setIsListening(false);
+      setIsTranscribing(false);
+      setMicLevel(0);
+      setAutoCountdownMs(null);
+    };
+
+    if (voiceSupport.recorder) {
+      // Jalur utama: rekam, deteksi hening, transkrip di server.
+      // SpeechRecognition browser tidak memasukkan suara di HP Arya.
+      void startRecording({
+        onStart: () => {
+          setMicStarting(false);
+          setIsListening(true);
+        },
+        onLevel: (level) => setMicLevel(level),
+        onTranscribing: () => {
+          setIsListening(false);
+          setIsTranscribing(true);
+          setMicLevel(0);
+        },
+        onResult: (text) => {
+          setTranscript(text);
+          setInputMessage(text);
+          if (autoVoiceRef.current && text.trim()) {
+            void sendRef.current(text);
+          }
+        },
+        onError: handleVoiceError,
+        onEnd: handleVoiceEnd,
+      });
+      return;
+    }
+
+    // Cadangan: SpeechRecognition browser.
     startListening({
       onStart: () => {
         setMicStarting(false);
         setIsListening(true);
       },
       onResult: (text, isFinal) => {
-        // Interim dan final tampil live di kotak jawaban.
         setTranscript(text);
         setInputMessage(text);
         autoSendRef.current = recordTranscript(autoSendRef.current, text, isFinal, Date.now());
       },
-      onError: (error) => {
-        // Hening sesaat di alur otomatis bukan error untuk ditampilkan,
-        // recognition menyala lagi sendiri selama sesi mendengarkan.
-        if (autoVoiceRef.current && error.message.startsWith('Suara tidak terdengar')) return;
-        setVoiceError(error.message);
-        if (error.type === 'PERMISSION_DENIED') {
-          micPermissionDenied.current = true;
-          autoBlockedRef.current = true;
-        }
-      },
-      onEnd: () => {
-        listeningRef.current = false;
-        setMicStarting(false);
-        setIsListening(false);
-        setAutoCountdownMs(null);
-      },
+      onError: handleVoiceError,
+      onEnd: handleVoiceEnd,
     });
   };
 
   const stopAutoListening = () => {
     stopListening();
+    cancelRecording();
     listeningRef.current = false;
     setMicStarting(false);
     setIsListening(false);
+    setIsTranscribing(false);
+    setMicLevel(0);
     setAutoCountdownMs(null);
     autoSendRef.current = createAutoSendState();
   };
@@ -208,7 +249,7 @@ export default function SimulationPage() {
   // sesi macet, mic tetap menyala setelah pesan tampil.
   const maybeAutoListen = () => {
     if (!autoVoiceRef.current) return;
-    if (!voiceSupport.stt) {
+    if (!voiceInputSupported) {
       if (!sttUnsupportedTold.current) {
         sttUnsupportedTold.current = true;
         setVoiceError('Browser ini tidak mendukung input suara otomatis. Jawab dengan teks, atau buka di Chrome.');
@@ -224,7 +265,7 @@ export default function SimulationPage() {
         speaking: false,
         loading: false,
         hasQuestion: true,
-        sttSupported: voiceSupport.stt,
+        sttSupported: voiceInputSupported,
       })
     ) {
       void beginListening(false);
@@ -248,14 +289,19 @@ export default function SimulationPage() {
         maybeAutoListen();
       }
     };
-    void speakIndonesian(text, {
-      onStart: () => setIsSpeaking(true),
-      onEnd: finishSpeaking,
-      onError: (message) => {
-        setVoiceError(message);
-        finishSpeaking();
+    void speakIndonesian(
+      text,
+      {
+        onStart: () => setIsSpeaking(true),
+        onEnd: finishSpeaking,
+        onError: (message) => {
+          setVoiceError(message);
+          finishSpeaking();
+        },
       },
-    });
+      fetch,
+      resolvePersonaGender(state.currentPersona)
+    );
   };
 
   const toggleAutoVoice = () => {
@@ -343,7 +389,7 @@ export default function SimulationPage() {
     // menyala, agar auto-listen pertama tidak gagal izin. Ditolak
     // berarti alur otomatis berhenti dengan pesan jelas, ketik tetap
     // jalan, prompt tidak diulang.
-    if (autoVoiceRef.current && voiceSupport.stt && !micPermissionAsked.current && !micPermissionDenied.current) {
+    if (autoVoiceRef.current && voiceInputSupported && !micPermissionAsked.current && !micPermissionDenied.current) {
       requestMicPermission()
         .then(() => {
           micPermissionAsked.current = true;
@@ -745,6 +791,11 @@ export default function SimulationPage() {
     };
 
     const handleStopListening = () => {
+      if (voiceSupport.recorder) {
+        // Berhenti berarti selesai bicara: transkrip rekamannya.
+        finishRecording();
+        return;
+      }
       stopAutoListening();
       if (transcript) setInputMessage(transcript);
     };
@@ -757,9 +808,11 @@ export default function SimulationPage() {
         ? 'Penguji berbicara'
         : state.isLoading
           ? 'Penguji berpikir'
-          : isListening
-            ? 'Mendengarkan, bicara sekarang'
-            : 'Sesi Tanya Jawab';
+          : isTranscribing
+            ? 'Mentranskrip jawaban'
+            : isListening
+              ? 'Mendengarkan, bicara sekarang'
+              : 'Sesi Tanya Jawab';
 
     const controlButton = (
       label: string,
@@ -867,6 +920,7 @@ export default function SimulationPage() {
                       {isSpeaking && 'Penguji berbicara...'}
                       {state.isLoading && !isSpeaking && 'Penguji berpikir...'}
                       {isListening && 'Mendengarkan, bicara sekarang...'}
+                      {isTranscribing && 'Mentranskrip jawaban...'}
                       {isPaused && !isListening && 'Sesi dijeda'}
                     </p>
                   </div>
@@ -915,18 +969,22 @@ export default function SimulationPage() {
                     </span>
                     <p className="mt-1.5 truncate text-xs font-medium text-white">Kamu</p>
                     <p className={`text-[11px] font-medium ${isListening ? 'text-success' : 'text-white/50'}`}>
-                      {isListening ? 'Mendengarkan, bicara sekarang' : autoVoice ? 'Mic otomatis' : 'Mic manual'}
+                      {isTranscribing ? 'Mentranskrip jawaban' : isListening ? 'Mendengarkan, bicara sekarang' : autoVoice ? 'Mic otomatis' : 'Mic manual'}
                     </p>
                     <p className="flex items-center justify-center gap-1 text-[11px] text-white/60">
                       <Icon name={isListening ? 'mic' : 'mic-off'} className="h-3 w-3" />
                       <span className="font-mono tabular-nums">{formatTime(answerTime)}</span>
                     </p>
                     <div className="mt-1.5 flex h-5 items-center justify-center gap-[3px]" aria-hidden="true">
-                      {[8, 14, 20, 11, 17, 7, 13, 18, 9, 15].map((h, i) => (
+                      {[0.5, 0.8, 1, 0.65, 0.9, 0.45, 0.75, 1, 0.55, 0.85].map((factor, i) => (
                         <span
                           key={i}
-                          className={`${isListening ? 'wave-bar bg-success' : 'bg-white/25'} w-[3px] rounded`}
-                          style={{ height: h, animationDelay: `${i * 70}ms` }}
+                          className={`${isListening ? 'bg-success' : 'bg-white/25'} w-[3px] rounded transition-[height] duration-100`}
+                          style={{
+                            height: isListening
+                              ? Math.max(3, Math.round(3 + micLevel * 17 * factor))
+                              : 4,
+                          }}
                         />
                       ))}
                     </div>
@@ -997,11 +1055,13 @@ export default function SimulationPage() {
                 <p className="text-xs text-secondary" aria-live="polite">
                   {micStarting
                     ? 'Menyiapkan mikrofon, izinkan bila browser bertanya...'
-                    : isListening
+                    : isTranscribing
+                      ? 'Mentranskrip jawaban...'
+                      : isListening
                       ? autoVoice
                         ? 'Mendengarkan, bicara sekarang. Berhenti bicara sebentar, jawaban terkirim sendiri.'
                         : 'Sedang mendengarkan, jawabanmu tampil di kotak bawah. Tekan Berhenti bila selesai.'
-                      : voiceSupport.stt
+                      : voiceInputSupported
                         ? autoVoice
                           ? `Mode otomatis menyala. Mic menyala sendiri setelah penguji selesai bicara. Waktu jawaban ${formatTime(answerTime)}.`
                           : `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`

@@ -103,3 +103,66 @@ export function shouldAutoListen(ctx: AutoListenContext): boolean {
     ctx.sttSupported
   );
 }
+
+// ---------------------------------------------------------------------------
+// Deteksi hening dari level audio asli, untuk rekaman MediaRecorder.
+// SpeechRecognition browser tidak memasukkan suara di HP Arya, jadi
+// jalur utama sekarang: rekam, berhenti setelah hening, transkrip
+// di server.
+// ---------------------------------------------------------------------------
+
+/** Ambang RMS level audio yang dianggap suara. Di bawah ini hening. */
+export const VOICE_LEVEL_THRESHOLD = 0.02;
+/** Rekaman maksimal, jaga-jaga mic lupa dimatikan. */
+export const MAX_RECORDING_MS = 120000;
+/** Tanpa suara sama sekali selama ini, rekaman berhenti sebagai kosong. */
+export const NO_SPEECH_MS = 30000;
+
+export interface SilenceState {
+  startedAt: number;
+  hasSpoken: boolean;
+  lastVoiceAt: number | null;
+}
+
+export function createSilenceState(now: number): SilenceState {
+  return { startedAt: now, hasSpoken: false, lastVoiceAt: null };
+}
+
+export type SilenceDecision = 'continue' | 'stop' | 'no-speech' | 'max-duration';
+
+/**
+ * Satu sampel level audio pada waktu now. Berhenti hanya setelah
+ * ada suara lalu hening penuh SILENCE_MS, agar jeda napas dan
+ * mikir sebentar tidak memotong jawaban.
+ */
+export function recordAudioLevel(
+  state: SilenceState,
+  level: number,
+  now: number
+): { state: SilenceState; decision: SilenceDecision } {
+  const isVoice = level >= VOICE_LEVEL_THRESHOLD;
+  const next: SilenceState = isVoice
+    ? { ...state, hasSpoken: true, lastVoiceAt: now }
+    : state;
+  if (now - state.startedAt >= MAX_RECORDING_MS) {
+    return { state: next, decision: next.hasSpoken ? 'max-duration' : 'no-speech' };
+  }
+  if (!next.hasSpoken) {
+    return { state: next, decision: now - state.startedAt >= NO_SPEECH_MS ? 'no-speech' : 'continue' };
+  }
+  if (!isVoice && next.lastVoiceAt !== null && now - next.lastVoiceAt >= SILENCE_MS) {
+    return { state: next, decision: 'stop' };
+  }
+  return { state: next, decision: 'continue' };
+}
+
+/** RMS dari sampel time-domain AnalyserNode, 0 sampai kira-kira 1. */
+export function audioLevelRms(samples: Uint8Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (const sample of samples) {
+    const centered = (sample - 128) / 128;
+    sum += centered * centered;
+  }
+  return Math.sqrt(sum / samples.length);
+}

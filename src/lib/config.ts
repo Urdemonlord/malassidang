@@ -5,6 +5,7 @@ export const DEFAULT_PERSONAS: ExaminerPersona[] = [
   {
     id: 'prof-hardono',
     name: 'Prof. Dr. Hardono, M.Kom',
+    gender: 'male',
     description: 'Pakar Metodologi Penelitian • Tegas & Kritis • 25 tahun pengalaman',
     avatar: 'HH',
     type: 'galak',
@@ -29,6 +30,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
   {
     id: 'bu-sari',
     name: 'Dr. Sari Dewi, M.Pd',
+    gender: 'female',
     description: 'Ahli Pendidikan & Psikologi • Ramah & Supportif • Pembimbing favorit',
     avatar: 'SD',
     type: 'ramah',
@@ -53,6 +55,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
   {
     id: 'pak-wijaya',
     name: 'Dr. Ir. Wijaya, M.T',
+    gender: 'male',
     description: 'Pakar Statistik & Analisis Data • Detail & Teknis • Ahli angka',
     avatar: 'WJ',
     type: 'detail',
@@ -77,6 +80,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
   {
     id: 'bu-ratna',
     name: 'Prof. Ratna Kusuma, Ph.D',
+    gender: 'female',
     description: 'Pakar Manajemen & Bisnis • Praktis & Aplikatif • Koneksi industri luas',
     avatar: 'RK',
     type: 'random',
@@ -101,6 +105,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
   {
     id: 'pak-ahmad',
     name: 'Dr. Ahmad Faisal, S.H., M.H',
+    gender: 'male',
     description: 'Pakar Hukum & Regulasi • Kritis & Analitis • Fokus aspek legal',
     avatar: 'AF',
     type: 'galak',
@@ -124,6 +129,7 @@ PENTING: Berikan respons SINGKAT dan PADAT (maksimal 2-3 kalimat). Ini adalah si
   {
     id: 'bu-maya',
     name: 'Dr. Maya Indira, M.Sc',
+    gender: 'female',
     description: 'Pakar Teknologi & Inovasi • Modern & Open-minded • Update tren terbaru',
     avatar: 'MI',
     type: 'ramah',
