@@ -11,6 +11,7 @@ import { sendMessage, generateInitialPrompt, generateFeedbackPrompt } from '@/li
 import { extractTextFromFile } from '@/lib/document';
 import { extractThesisMeta } from '@/lib/thesis-extract';
 import { canAutoFill } from '@/lib/autofill';
+import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/lib/thesis-context';
 import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
@@ -63,7 +64,11 @@ export default function SimulationPage() {
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    // Scroll hanya di dalam panel transkrip. scrollIntoView ikut
+    // menggeser halaman dan panggung hilang dari layar mobile.
+    const end = messagesEndRef.current;
+    const panel = end?.parentElement;
+    if (end && panel) panel.scrollTop = panel.scrollHeight;
   }, [state.messages]);
 
   useEffect(() => {
@@ -170,10 +175,17 @@ export default function SimulationPage() {
     setSessionTime(0);
     setAnswerTime(0);
     setStep('chat');
+    window.scrollTo({ top: 0 });
 
     setLoading(true);
     try {
-      const contentForAI = thesisFullContent || thesisAbstract;
+      // Dokumen utuh tidak pernah dikirim mentah. Konteks diringkas
+      // terstruktur agar prompt awal aman di bawah batas mode gratis
+      // dan tetap menyisakan ruang untuk riwayat tanya jawab.
+      const contentForAI = buildThesisContext(
+        { title: thesisTitle, abstract: thesisAbstract, fieldOfStudy, fullContent: thesisFullContent },
+        state.mode === 'byok' ? BYOK_CONTEXT_BUDGET : FREE_CONTEXT_BUDGET
+      );
       const initialPrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
       addMessage(userMsg);
@@ -430,13 +442,13 @@ export default function SimulationPage() {
                       </p>
                       {thesisFullContent && (
                         <p className="mt-1 text-xs text-secondary">
-                          {Math.round(thesisFullContent.length / 1000)}K karakter akan dikirim ke AI penguji
+                          Dokumen {Math.round(thesisFullContent.length / 1000)}K karakter. Isinya diringkas otomatis, judul, abstrak, dan potongan tiap bab yang dikirim ke AI penguji.
                         </p>
                       )}
                     </div>
                   )}
                   <p className="mt-2 text-xs text-secondary">
-                    Upload file untuk mengirim isi skripsi ke AI penguji. File dibaca di browser kamu.
+                    Upload file agar AI penguji membaca ringkasan terstruktur skripsimu. File dibaca di browser kamu.
                   </p>
                   {autoFilled.length > 0 && (
                     <p className="mt-2 text-xs font-medium text-primary">
@@ -513,7 +525,7 @@ export default function SimulationPage() {
     );
   }
 
-  // Step 3: Simulation workspace
+  // Step 3: Simulation workspace, panggung video conference
   if (step === 'chat') {
     const handleToggleMute = () => {
       if (isSpeaking) {
@@ -554,271 +566,257 @@ export default function SimulationPage() {
 
     const persona = state.currentPersona;
     const [personaField, ...personaTraits] = (persona?.description || '').split('•').map((s) => s.trim());
+    const stageStatus = isPaused
+      ? 'Sesi dijeda'
+      : isSpeaking
+        ? 'Penguji berbicara'
+        : state.isLoading
+          ? 'Penguji berpikir'
+          : isListening
+            ? 'Mendengarkan jawabanmu'
+            : 'Sesi Tanya Jawab';
+
+    const controlButton = (
+      label: string,
+      icon: React.ReactNode,
+      onClick: () => void,
+      opts: { danger?: boolean; active?: boolean; disabled?: boolean; pressed?: boolean } = {}
+    ) => (
+      <button
+        onClick={onClick}
+        disabled={opts.disabled}
+        aria-pressed={opts.pressed}
+        aria-label={label}
+        className="flex min-h-[56px] min-w-[52px] flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/10 disabled:opacity-40 sm:min-w-[64px] sm:text-xs"
+      >
+        <span
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-full ${
+            opts.danger
+              ? 'bg-danger text-white'
+              : opts.active
+                ? 'bg-primary text-white'
+                : 'bg-white/15 text-white'
+          }`}
+        >
+          {icon}
+        </span>
+        {label}
+      </button>
+    );
 
     return (
       <div className="min-h-screen bg-paper text-ink">
-        {/* Session header */}
+        {/* Session header, chrome Swiss Editorial */}
         <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
           <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
             <Link href="/" aria-label="SidangAI beranda" className="inline-flex min-h-[44px] items-center">
               <Logo />
             </Link>
             <div className="flex items-center gap-3 sm:gap-5">
+              <span className="hidden max-w-[320px] truncate text-sm text-secondary lg:block">{thesisTitle}</span>
               <span className="flex items-center gap-2 text-sm">
                 <span className={`h-2.5 w-2.5 rounded-full ${isPaused ? 'bg-warning' : 'bg-success'}`} aria-hidden="true" />
-                <span className="hidden text-secondary sm:block">
-                  {isPaused ? 'Sesi dijeda' : 'Sesi berlangsung'}
-                </span>
+                <span className="hidden text-secondary sm:block">{isPaused ? 'Sesi dijeda' : 'Sesi berlangsung'}</span>
                 <span className="font-mono text-lg font-semibold tabular-nums">{formatTime(sessionTime)}</span>
               </span>
-              <button
-                onClick={handleEndSession}
-                disabled={state.isLoading}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-danger px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                <Icon name="stop" className="h-3.5 w-3.5" />
-                Akhiri Sesi
-              </button>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-10">
-          <div className="grid gap-5 xl:grid-cols-[250px_minmax(0,1fr)_370px]">
-            {/* Left: examiners and stages */}
-            <aside className="order-2 space-y-6 xl:order-1">
-              <div>
-                <Link href="/" className="inline-flex min-h-[44px] items-center gap-2 text-sm text-secondary hover:text-ink">
-                  <Icon name="arrow-left" className="h-4 w-4" />
-                  Kembali ke Beranda
-                </Link>
-                <h2 className="mt-2 text-base font-semibold">Daftar Penguji</h2>
-                <div className="mt-3 space-y-2">
-                  {allPersonas.slice(0, 3).map((p, i) => (
-                    <div
-                      key={p.id}
-                      className={`flex items-center gap-3 rounded-[10px] border bg-surface p-3 ${
-                        p.id === persona?.id ? 'border-primary bg-[#F2F7FF]' : 'border-line'
+        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 lg:px-10">
+          {/* Tahap sidang sebagai chip, tidak menenggelamkan panggung */}
+          <ol className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Tahap sidang">
+            {STAGES.map((stage, i) => {
+              const status = i < 2 ? 'done' : i === 2 ? 'active' : 'upcoming';
+              return (
+                <li
+                  key={stage}
+                  aria-current={status === 'active' ? 'step' : undefined}
+                  className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+                    status === 'active'
+                      ? 'border-primary bg-[#F2F7FF] font-semibold text-primary'
+                      : status === 'done'
+                        ? 'border-line bg-surface text-secondary'
+                        : 'border-line bg-surface text-muted'
+                  }`}
+                >
+                  {status === 'done' ? <Icon name="check" className="h-3 w-3" /> : <span className="tabular-nums">{i + 1}</span>}
+                  {stage}
+                </li>
+              );
+            })}
+          </ol>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+            {/* Panggung video conference */}
+            <section className="min-w-0">
+              <div className="overflow-hidden rounded-xl bg-[#101216] shadow-subtle">
+                <div className="relative flex min-h-[520px] flex-col sm:min-h-[560px]">
+                  {/* Badge panggung */}
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-black/55 px-3 py-1.5 text-xs font-medium text-white">
+                      <span className={`h-2 w-2 rounded-full ${isPaused ? 'bg-warning' : 'bg-success'}`} aria-hidden="true" />
+                      {stageStatus}
+                      <span className="font-mono tabular-nums text-white/70">{formatTime(sessionTime)}</span>
+                    </span>
+                    <span className="rounded-full bg-black/55 px-3 py-1.5 text-xs font-medium text-white">
+                      Pertanyaan <span className="tabular-nums">{assistantMessages.length}</span>
+                    </span>
+                  </div>
+
+                  {/* Tile penguji */}
+                  <div className="flex flex-1 flex-col items-center justify-center px-4 pb-64 pt-2 text-center sm:pb-40">
+                    <span
+                      className={`rounded-full ${
+                        isSpeaking ? 'ring-4 ring-primary/70 motion-safe:animate-pulse' : 'ring-1 ring-white/20'
                       }`}
                     >
-                      <Monogram name={p.name} tone={i} />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{p.name}</p>
-                        <p className="truncate text-xs text-secondary">{p.description.split('•')[0]}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h2 className="text-base font-semibold">Tahap Sidang</h2>
-                <ol className="mt-3 space-y-0">
-                  {STAGES.map((stage, i) => {
-                    const status = i < 2 ? 'done' : i === 2 ? 'active' : 'upcoming';
-                    return (
-                      <li key={stage} className="relative flex gap-3 pb-5 last:pb-0">
-                        {i < STAGES.length - 1 && (
-                          <span className="absolute left-[13px] top-7 h-[calc(100%-24px)] w-px bg-line" aria-hidden="true" />
-                        )}
-                        <span
-                          className={`z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                            status === 'done'
-                              ? 'bg-[#E9F6F0] text-success'
-                              : status === 'active'
-                                ? 'bg-primary text-white'
-                                : 'border border-line bg-surface text-muted'
-                          }`}
-                        >
-                          {status === 'done' ? <Icon name="check" className="h-3.5 w-3.5" /> : i + 1}
-                        </span>
-                        <span>
-                          <span className={`block text-sm ${status === 'active' ? 'font-semibold' : ''}`}>{stage}</span>
-                          <span className={`block text-xs ${status === 'active' ? 'text-primary' : 'text-muted'}`}>
-                            {status === 'done' ? 'Selesai' : status === 'active' ? 'Sedang berlangsung' : 'Belum dimulai'}
-                          </span>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
-            </aside>
-
-            {/* Center: examiner panel and controls */}
-            <section className="order-1 min-w-0 xl:order-2">
-              <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-subtle">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-                  <div className="flex items-center gap-3">
-                    <Monogram name={persona?.name || '?'} size="lg" />
-                    <div>
-                      <h1 className="font-semibold leading-tight">{persona?.name}</h1>
-                      <p className="text-sm text-secondary">{personaField}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-6 text-sm">
-                    <div>
-                      <p className="text-[11px] text-muted">Tipe Penguji</p>
-                      <p className="font-medium">{personaTraits[0] || 'Umum'}</p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-muted">Pertanyaan</p>
-                      <p className="font-medium tabular-nums">{assistantMessages.length}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="relative bg-[#EFEDE8] px-5 py-10 sm:py-14">
-                  <div className="mx-auto flex max-w-md flex-col items-center text-center">
-                    <Monogram name={persona?.name || '?'} size="xl" />
-                    <p className="mt-4 font-semibold">{persona?.name}</p>
-                    <p className="text-sm text-secondary">{personaField}</p>
-                    <div className="mt-3 flex min-h-[24px] items-center justify-center text-sm" aria-live="polite">
-                      {isSpeaking && <span className="font-medium text-primary">Penguji berbicara...</span>}
-                      {state.isLoading && !isSpeaking && <span className="text-secondary">Penguji berpikir...</span>}
-                      {isListening && <span className="font-medium text-danger">Mendengarkan jawabanmu...</span>}
-                      {isPaused && !isListening && <span className="text-secondary">Sesi dijeda</span>}
-                    </div>
-                  </div>
-
-                  <div className="relative mx-auto mt-8 max-w-xl rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
-                    <p className="text-xs text-muted">
-                      {assistantMessages.length > 0
-                        ? `Pertanyaan ${assistantMessages.length}`
-                        : state.error
-                          ? 'Pertanyaan gagal dimuat'
-                          : 'Menunggu pertanyaan pertama'}
+                      <Monogram name={persona?.name || '?'} size="xl" />
+                    </span>
+                    <p className="mt-4 text-lg font-semibold text-white">{persona?.name}</p>
+                    <p className="text-sm text-white/60">
+                      {personaField}
+                      {personaTraits[0] ? ` • ${personaTraits[0]}` : ''}
                     </p>
-                    <p className="mt-1.5 text-lg font-medium leading-snug">
-                      {currentQuestion || (state.error ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah, lalu coba lagi.' : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
+                    <p className="mt-3 min-h-[24px] text-sm text-white/75" aria-live="polite">
+                      {isSpeaking && 'Penguji berbicara...'}
+                      {state.isLoading && !isSpeaking && 'Penguji berpikir...'}
+                      {isListening && 'Mendengarkan jawabanmu...'}
+                      {isPaused && !isListening && 'Sesi dijeda'}
                     </p>
                   </div>
-                </div>
 
-                {/* Voice controls */}
-                <div className="border-t border-line px-5 py-5">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <button
-                      onClick={isListening ? handleStopListening : handleStartListening}
-                      disabled={state.isLoading || isSpeaking || isPaused}
-                      aria-label={isListening ? 'Akhiri jawaban suara' : 'Mulai menjawab dengan suara'}
-                      className={`inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-white transition-colors disabled:opacity-50 ${
-                        isListening ? 'bg-danger' : 'bg-primary hover:bg-primary-hover'
-                      }`}
-                    >
-                      <Icon name={isListening ? 'stop' : 'mic'} className="h-6 w-6" />
-                    </button>
-                    <div className="min-w-[140px] flex-1">
-                      <p className="text-xs text-secondary" aria-live="polite">
-                        {isListening
-                          ? 'Sedang mendengarkan...'
-                          : voiceSupport.stt
-                            ? 'Tekan mikrofon untuk menjawab dengan suara'
-                            : 'Browser ini tidak mendukung input suara. Jawab dengan teks.'}
+                  {/* Kartu pertanyaan overlay */}
+                  <div className="absolute bottom-[104px] left-3 right-3 sm:left-4 sm:right-auto sm:max-w-xl">
+                    <div className="rounded-[10px] bg-white p-4 shadow-lg sm:p-5">
+                      <p className="text-xs font-medium text-muted">
+                        {assistantMessages.length > 0
+                          ? `Pertanyaan ${assistantMessages.length}`
+                          : state.error
+                            ? 'Pertanyaan gagal dimuat'
+                            : 'Menunggu pertanyaan pertama'}
                       </p>
-                      <div className="mt-2 flex h-7 items-center gap-[3px]" aria-hidden="true">
-                        {[10, 18, 26, 14, 22, 9, 16, 24, 12, 19, 8, 15, 21, 11, 17, 13].map((h, i) => (
-                          <span
-                            key={i}
-                            className={`${isListening ? 'wave-bar bg-primary' : 'bg-line'} w-[3px] rounded`}
-                            style={{ height: h, animationDelay: `${i * 70}ms` }}
-                          />
-                        ))}
-                      </div>
-                      {transcript && isListening && (
-                        <p className="mt-2 text-sm italic text-secondary">{transcript}...</p>
-                      )}
-                    </div>
-                    {isListening && (
-                      <button
-                        onClick={handleStopListening}
-                        className="inline-flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-3 text-xs text-danger"
-                      >
-                        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-danger text-white">
-                          <Icon name="stop" className="h-4 w-4" />
-                        </span>
-                        Akhiri Jawaban
-                      </button>
-                    )}
-                    <div className="text-right">
-                      <p className="font-mono text-3xl font-semibold tabular-nums">{formatTime(answerTime)}</p>
-                      <p className="text-xs text-muted">Waktu jawaban</p>
+                      <p className="mt-1 text-base font-medium leading-snug text-ink sm:text-lg">
+                        {currentQuestion ||
+                          (state.error
+                            ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah panggung, lalu coba lagi.'
+                            : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2.5">
-                    <button
-                      onClick={handleToggleMute}
-                      aria-pressed={isMuted}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink"
-                    >
-                      <Icon name={isMuted ? 'mic-off' : 'mic'} className="h-4 w-4" />
-                      {isMuted ? 'Suara mati' : 'Mute'}
-                    </button>
-                    <button
-                      onClick={() => {
+                  {/* Tile peserta */}
+                  <div
+                    className={`absolute bottom-[104px] right-3 hidden w-[132px] rounded-[10px] bg-[#1B1E24] p-3 text-center sm:right-4 md:block ${
+                      isListening ? 'ring-2 ring-success' : 'ring-1 ring-white/15'
+                    }`}
+                  >
+                    <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+                      A
+                    </span>
+                    <p className="mt-1.5 truncate text-xs font-medium text-white">Kamu</p>
+                    <p className="flex items-center justify-center gap-1 text-[11px] text-white/60">
+                      <Icon name={isListening ? 'mic' : 'mic-off'} className="h-3 w-3" />
+                      <span className="font-mono tabular-nums">{formatTime(answerTime)}</span>
+                    </p>
+                    <div className="mt-1.5 flex h-5 items-center justify-center gap-[3px]" aria-hidden="true">
+                      {[8, 14, 20, 11, 17, 7, 13, 18, 9, 15].map((h, i) => (
+                        <span
+                          key={i}
+                          className={`${isListening ? 'wave-bar bg-success' : 'bg-white/25'} w-[3px] rounded`}
+                          style={{ height: h, animationDelay: `${i * 70}ms` }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Bar kontrol ala Zoom */}
+                  <div className="absolute inset-x-0 bottom-0 flex items-end justify-center gap-0.5 bg-[#17191F] px-2 py-2 sm:gap-2">
+                    {controlButton(
+                      isListening ? 'Berhenti' : 'Mic',
+                      <Icon name={isListening ? 'stop' : 'mic'} className="h-5 w-5" />,
+                      isListening ? handleStopListening : handleStartListening,
+                      { active: !isListening, danger: isListening, disabled: state.isLoading || isSpeaking || isPaused }
+                    )}
+                    {controlButton(
+                      isMuted ? 'Suara mati' : 'Mute',
+                      <Icon name={isMuted ? 'mic-off' : 'mic'} className="h-5 w-5" />,
+                      handleToggleMute,
+                      { pressed: isMuted, active: isMuted }
+                    )}
+                    {controlButton(
+                      isPaused ? 'Lanjut' : 'Jeda',
+                      <Icon name={isPaused ? 'play' : 'pause'} className="h-5 w-5" />,
+                      () => {
                         if (!isPaused) {
                           stopAudio();
                           setIsSpeaking(false);
                           if (isListening) handleStopListening();
                         }
                         setIsPaused(!isPaused);
-                      }}
-                      aria-pressed={isPaused}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink"
-                    >
-                      <Icon name={isPaused ? 'play' : 'pause'} className="h-4 w-4" />
-                      {isPaused ? 'Lanjut' : 'Jeda'}
-                    </button>
-                    <button
-                      onClick={() => currentQuestion && speak(currentQuestion)}
-                      disabled={!currentQuestion || isMuted}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink disabled:opacity-50"
-                    >
-                      <Icon name="refresh" className="h-4 w-4" />
-                      Ulangi Pertanyaan
-                    </button>
-                    <button
-                      onClick={() => handleSendMessage('Mohon jelaskan maksud pertanyaan terakhir dengan lebih sederhana.')}
-                      disabled={state.isLoading || !currentQuestion}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 text-sm transition-colors hover:border-ink disabled:opacity-50"
-                    >
-                      <Icon name="message" className="h-4 w-4" />
-                      Minta Penjelasan
-                    </button>
-                  </div>
-
-                  {state.error && (
-                    <p className="mt-4 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
-                      {state.error}
-                    </p>
-                  )}
-
-                  <div className="mt-4 flex gap-2">
-                    <input
-                      type="text"
-                      value={inputMessage}
-                      onChange={(e) => setInputMessage(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                      placeholder="Atau ketik jawaban Anda..."
-                      aria-label="Jawaban teks"
-                      disabled={state.isLoading || isSpeaking || isListening || isPaused}
-                      className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
-                    />
-                    <button
-                      onClick={() => handleSendMessage()}
-                      disabled={state.isLoading || !inputMessage.trim() || isSpeaking || isListening || isPaused}
-                      className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-lg bg-ink px-5 py-3 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                    >
-                      <Icon name="send" className="h-4 w-4" />
-                      Kirim
-                    </button>
+                      },
+                      { pressed: isPaused, active: isPaused }
+                    )}
+                    {controlButton(
+                      'Ulangi',
+                      <Icon name="refresh" className="h-5 w-5" />,
+                      () => currentQuestion && speak(currentQuestion),
+                      { disabled: !currentQuestion || isMuted }
+                    )}
+                    {controlButton(
+                      'Penjelasan',
+                      <Icon name="message" className="h-5 w-5" />,
+                      () => handleSendMessage('Mohon jelaskan maksud pertanyaan terakhir dengan lebih sederhana.'),
+                      { disabled: state.isLoading || !currentQuestion }
+                    )}
+                    {controlButton(
+                      'Akhiri Sesi',
+                      <Icon name="stop" className="h-4 w-4" />,
+                      handleEndSession,
+                      { danger: true, disabled: state.isLoading }
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Bottom topic panel */}
-              <div className="mt-5 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2">
+              {/* Jawaban teks dan status di bawah panggung */}
+              <div className="mt-3 rounded-[10px] border border-line bg-surface p-4 shadow-subtle">
+                <p className="text-xs text-secondary" aria-live="polite">
+                  {isListening
+                    ? `Sedang mendengarkan... ${transcript}`
+                    : voiceSupport.stt
+                      ? `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`
+                      : 'Browser ini tidak mendukung input suara. Jawab dengan teks.'}
+                </p>
+                {state.error && (
+                  <p className="mt-3 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
+                    {state.error}
+                  </p>
+                )}
+                <div className="mt-3 flex gap-2">
+                  <input
+                    type="text"
+                    value={inputMessage}
+                    onChange={(e) => setInputMessage(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                    placeholder="Atau ketik jawaban Anda..."
+                    aria-label="Jawaban teks"
+                    disabled={state.isLoading || isSpeaking || isListening || isPaused}
+                    className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    onClick={() => handleSendMessage()}
+                    disabled={state.isLoading || !inputMessage.trim() || isSpeaking || isListening || isPaused}
+                    className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-lg bg-ink px-5 py-3 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Icon name="send" className="h-4 w-4" />
+                    Kirim
+                  </button>
+                </div>
+              </div>
+
+              {/* Topik dan fokus */}
+              <div className="mt-4 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2">
                 <div className="flex gap-3 bg-surface p-5">
                   <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
                     <Icon name="book" className="h-5 w-5" />
@@ -843,8 +841,8 @@ export default function SimulationPage() {
               </div>
             </section>
 
-            {/* Right: transcript, notes, live progress */}
-            <aside className="order-3 space-y-5">
+            {/* Panel samping: transkrip, catatan, progres */}
+            <aside className="space-y-4">
               <div className="rounded-[10px] border border-line bg-surface shadow-subtle">
                 <div className="flex border-b border-line" role="tablist" aria-label="Transkrip dan catatan">
                   {(
@@ -950,6 +948,31 @@ export default function SimulationPage() {
                   Evaluasi dan skor dibuat setelah sesi berakhir. Skor AI adalah bahan latihan,
                   bukan jaminan hasil sidang sebenarnya.
                 </p>
+              </div>
+
+              <div className="rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
+                <h2 className="text-base font-semibold">Daftar Penguji</h2>
+                <div className="mt-3 space-y-2">
+                  {allPersonas.slice(0, 3).map((p, i) => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center gap-3 rounded-[10px] border bg-surface p-3 ${
+                        p.id === persona?.id ? 'border-primary bg-[#F2F7FF]' : 'border-line'
+                      }`}
+                    >
+                      <Monogram name={p.name} tone={i} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{p.name}</p>
+                        <p className="truncate text-xs text-secondary">{p.description.split('•')[0]}</p>
+                      </div>
+                      {p.id === persona?.id && (
+                        <span className="ml-auto shrink-0 rounded-full bg-[#E9F6F0] px-2 py-0.5 text-[11px] font-medium text-success">
+                          Menguji
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             </aside>
           </div>
