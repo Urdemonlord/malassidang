@@ -69,11 +69,66 @@ textarea::placeholder {
   animation: wave-bar 0.9s ease-in-out infinite;
 }
 
+/* Hero: reveal tipografi per baris, lalu frame ruang sidang membesar.
+   Keadaan dasar adalah keadaan akhir, animasi hanya dari keadaan awal.
+   Total di bawah 1,5 detik. CTA tidak ikut dianimasikan. */
+@keyframes hero-line-rise {
+  from {
+    transform: translateY(110%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.hero-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.06em;
+  margin-bottom: -0.06em;
+}
+.hero-line > span {
+  display: block;
+  white-space: nowrap;
+  animation: hero-line-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hero-frame-expand {
+  from {
+    clip-path: inset(7% 16% round 20px);
+    transform: translateY(24px);
+    opacity: 0.35;
+  }
+  to {
+    clip-path: inset(0 0 round 12px);
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.hero-frame {
+  animation: hero-frame-expand 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.4s both;
+}
+@media (max-width: 640px) {
+  @keyframes hero-frame-expand {
+    from {
+      clip-path: inset(5% 7% round 18px);
+      transform: translateY(16px);
+      opacity: 0.35;
+    }
+    to {
+      clip-path: inset(0 0 round 12px);
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .wave-bar {
+  .wave-bar,
+  .hero-line > span,
+  .hero-frame {
     animation: none;
   }
   *,
