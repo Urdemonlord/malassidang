@@ -12,7 +12,7 @@ import { extractTextFromFile } from '@/lib/document';
 import { extractThesisMeta } from '@/lib/thesis-extract';
 import { canAutoFill } from '@/lib/autofill';
 import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/lib/thesis-context';
-import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
+import { isVoiceSupported, requestMicPermission, speakIndonesian, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
@@ -53,6 +53,9 @@ export default function SimulationPage() {
   const [isMuted, setIsMuted] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [micStarting, setMicStarting] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const micPermissionAsked = useRef(false);
   const [transcript, setTranscript] = useState('');
   const [rightTab, setRightTab] = useState<'transkrip' | 'catatan'>('transkrip');
   const [notes, setNotes] = useState('');
@@ -87,15 +90,20 @@ export default function SimulationPage() {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const speak = async (text: string) => {
-    if (isMuted) return;
-    setIsSpeaking(true);
-    try {
-      await speakIndonesian(text);
-    } catch (e) {
-      console.error('TTS error:', e);
-    }
-    setIsSpeaking(false);
+  // Status berbicara mengikuti event asli utterance di voice.ts.
+  // Manual berarti tap Dengarkan, jalan pasti walau mute menyala.
+  const speak = (text: string, manual = false) => {
+    if (isMuted && !manual) return;
+    if (manual) setIsMuted(false);
+    setVoiceError(null);
+    void speakIndonesian(text, {
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => setIsSpeaking(false),
+      onError: (message) => {
+        setIsSpeaking(false);
+        setVoiceError(message);
+      },
+    });
   };
 
   const handleSelectPersona = (persona: ExaminerPersona) => {
@@ -153,6 +161,9 @@ export default function SimulationPage() {
   };
 
   const handleStartSimulation = async () => {
+    // Tap ini gesture pengguna. Buka kunci audio sekarang, sebelum
+    // fetch pertanyaan, agar suara penguji tidak diblokir Chrome.
+    unlockAudio();
     const validation = validateThesisInput({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy });
     if (!validation.isValid) {
       const errors: Record<string, string> = {};
@@ -192,7 +203,8 @@ export default function SimulationPage() {
       const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
-      await speak(response);
+      setLoading(false);
+      speak(response);
     } catch (error) {
       setError((error as { message: string }).message);
     } finally {
@@ -203,6 +215,10 @@ export default function SimulationPage() {
   const handleSendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? inputMessage).trim();
     if (!text || !state.currentPersona || state.isLoading) return;
+    stopListening();
+    stopAudio();
+    setIsListening(false);
+    setIsSpeaking(false);
     const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: text, timestamp: new Date().toISOString() };
     addMessage(userMsg);
     setInputMessage('');
@@ -213,7 +229,8 @@ export default function SimulationPage() {
       const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
-      await speak(response);
+      setLoading(false);
+      speak(response);
     } catch (error) {
       setError((error as { message: string }).message);
     } finally {
@@ -224,7 +241,9 @@ export default function SimulationPage() {
   const handleEndSession = async () => {
     if (timerRef.current) clearInterval(timerRef.current);
     stopAudio();
+    stopListening();
     setIsSpeaking(false);
+    setIsListening(false);
     setLoading(true);
     setEvaluationFailed(false);
     try {
@@ -535,31 +554,48 @@ export default function SimulationPage() {
       setIsMuted(!isMuted);
     };
 
-    const handleStartListening = () => {
+    const handleStartListening = async () => {
       if (!voiceSupport.stt) {
-        setError('Browser tidak mendukung Speech Recognition. Jawab dengan teks saja.');
+        setVoiceError('Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.');
         return;
       }
-      setIsListening(true);
+      // Menekan Mic menghentikan suara penguji, pengguna boleh menyela.
+      stopAudio();
+      setIsSpeaking(false);
+      setVoiceError(null);
+      setMicStarting(true);
+      if (!micPermissionAsked.current) {
+        try {
+          await requestMicPermission();
+          micPermissionAsked.current = true;
+        } catch {
+          setMicStarting(false);
+          setVoiceError('Izin mikrofon ditolak. Ketuk ikon gembok di alamat browser, izinkan mikrofon untuk situs ini, lalu tekan Mic lagi. Atau jawab dengan teks.');
+          return;
+        }
+      }
       setTranscript('');
-      startListening(
-        (text, isFinal) => {
-          setTranscript(text);
-          if (isFinal) {
-            setInputMessage(text);
-            setIsListening(false);
-          }
+      startListening({
+        onStart: () => {
+          setMicStarting(false);
+          setIsListening(true);
         },
-        (error) => {
-          setError(error.message);
+        onResult: (text) => {
+          // Interim dan final tampil live di kotak jawaban.
+          setTranscript(text);
+          setInputMessage(text);
+        },
+        onError: (error) => setVoiceError(error.message),
+        onEnd: () => {
+          setMicStarting(false);
           setIsListening(false);
         },
-        () => setIsListening(false)
-      );
+      });
     };
 
     const handleStopListening = () => {
       stopListening();
+      setMicStarting(false);
       setIsListening(false);
       if (transcript) setInputMessage(transcript);
     };
@@ -702,6 +738,20 @@ export default function SimulationPage() {
                             ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah panggung, lalu coba lagi.'
                             : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
                       </p>
+                      {currentQuestion && voiceSupport.tts && (
+                        <button
+                          onClick={() => (isSpeaking ? (stopAudio(), setIsSpeaking(false)) : speak(currentQuestion, true))}
+                          className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-hover"
+                        >
+                          <Icon name={isSpeaking ? 'stop' : 'play'} className="h-4 w-4" />
+                          {isSpeaking ? 'Berhenti dengarkan' : 'Dengarkan pertanyaan'}
+                        </button>
+                      )}
+                      {currentQuestion && !voiceSupport.tts && (
+                        <p className="mt-3 text-sm text-secondary">
+                          Browser ini tidak mendukung suara penguji. Baca pertanyaan di atas, atau buka di Chrome.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -733,10 +783,10 @@ export default function SimulationPage() {
                   {/* Bar kontrol ala Zoom */}
                   <div className="absolute inset-x-0 bottom-0 flex items-end justify-center gap-0.5 bg-[#17191F] px-2 py-2 sm:gap-2">
                     {controlButton(
-                      isListening ? 'Berhenti' : 'Mic',
+                      isListening ? 'Berhenti' : micStarting ? 'Menyiapkan' : 'Mic',
                       <Icon name={isListening ? 'stop' : 'mic'} className="h-5 w-5" />,
-                      isListening ? handleStopListening : handleStartListening,
-                      { active: !isListening, danger: isListening, disabled: state.isLoading || isSpeaking || isPaused }
+                      isListening || micStarting ? handleStopListening : handleStartListening,
+                      { active: !isListening, danger: isListening, disabled: state.isLoading || isPaused }
                     )}
                     {controlButton(
                       isMuted ? 'Suara mati' : 'Mute',
@@ -760,8 +810,8 @@ export default function SimulationPage() {
                     {controlButton(
                       'Ulangi',
                       <Icon name="refresh" className="h-5 w-5" />,
-                      () => currentQuestion && speak(currentQuestion),
-                      { disabled: !currentQuestion || isMuted }
+                      () => currentQuestion && speak(currentQuestion, true),
+                      { disabled: !currentQuestion }
                     )}
                     {controlButton(
                       'Penjelasan',
@@ -782,12 +832,19 @@ export default function SimulationPage() {
               {/* Jawaban teks dan status di bawah panggung */}
               <div className="mt-3 rounded-[10px] border border-line bg-surface p-4 shadow-subtle">
                 <p className="text-xs text-secondary" aria-live="polite">
-                  {isListening
-                    ? `Sedang mendengarkan... ${transcript}`
-                    : voiceSupport.stt
-                      ? `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`
-                      : 'Browser ini tidak mendukung input suara. Jawab dengan teks.'}
+                  {micStarting
+                    ? 'Menyiapkan mikrofon, izinkan bila browser bertanya...'
+                    : isListening
+                      ? 'Sedang mendengarkan, jawabanmu tampil di kotak bawah. Tekan Berhenti bila selesai.'
+                      : voiceSupport.stt
+                        ? `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`
+                        : 'Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.'}
                 </p>
+                {voiceError && (
+                  <p className="mt-3 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
+                    {voiceError}
+                  </p>
+                )}
                 {state.error && (
                   <p className="mt-3 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
                     {state.error}
@@ -801,12 +858,13 @@ export default function SimulationPage() {
                     onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
                     placeholder="Atau ketik jawaban Anda..."
                     aria-label="Jawaban teks"
-                    disabled={state.isLoading || isSpeaking || isListening || isPaused}
+                    disabled={state.isLoading || isPaused}
+                    readOnly={isListening}
                     className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
                   />
                   <button
                     onClick={() => handleSendMessage()}
-                    disabled={state.isLoading || !inputMessage.trim() || isSpeaking || isListening || isPaused}
+                    disabled={state.isLoading || !inputMessage.trim() || isPaused}
                     className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-lg bg-ink px-5 py-3 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     <Icon name="send" className="h-4 w-4" />
