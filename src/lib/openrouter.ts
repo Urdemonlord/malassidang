@@ -47,17 +47,27 @@ function isOpenRouterError(
 function parseOpenRouterError(error: {
   error: { message: string; code: string };
 }): APIError {
-  const { message, code } = error.error;
+  const { message } = error.error;
+  const code = String(error.error.code ?? '');
+  const lower = (message || '').toLowerCase();
 
-  if (code === 'invalid_api_key' || code === 'unauthorized') {
+  if (
+    code === '401' ||
+    code === '403' ||
+    code === 'invalid_api_key' ||
+    code === 'unauthorized' ||
+    lower.includes('user not found') ||
+    lower.includes('invalid api key') ||
+    lower.includes('no auth credentials')
+  ) {
     return {
       type: 'AUTH_ERROR',
-      message: 'API key tidak valid. Periksa konfigurasi API key Anda.',
+      message: 'API key OpenRouter tidak valid atau sudah tidak aktif. Periksa key kamu, lalu coba lagi.',
       retryable: false,
     };
   }
 
-  if (code === 'rate_limit_exceeded') {
+  if (code === '429' || code === 'rate_limit_exceeded') {
     return {
       type: 'RATE_LIMIT_ERROR',
       message: 'Batas permintaan tercapai. Silakan tunggu beberapa saat.',
