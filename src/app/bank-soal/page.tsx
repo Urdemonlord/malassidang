@@ -29,7 +29,7 @@ export default function BankSoalPage() {
 
       <header className="border-b border-line bg-paper">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-4">
-          <Link href="/" className="text-secondary hover:text-ink transition-colors">Kembali</Link>
+          <Link href="/" className="inline-flex min-h-[44px] items-center pr-2 text-secondary hover:text-ink transition-colors">Kembali</Link>
           <h1 className="text-xl font-bold text-ink">Bank Soal Sidang</h1>
         </div>
       </header>

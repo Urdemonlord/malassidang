@@ -63,7 +63,7 @@ export default function PersonasPage() {
       <header className="border-b border-line bg-paper">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <Link href="/" className="text-secondary hover:text-ink">Kembali</Link>
+            <Link href="/" className="inline-flex min-h-[44px] items-center pr-2 text-secondary hover:text-ink">Kembali</Link>
             <h1 className="text-xl font-bold text-ink">Kelola Persona</h1>
           </div>
           {!showForm && (
