@@ -1,5 +1,5 @@
 import type { PersonaGender, VoiceError } from './types';
-import { audioLevelRms, createSilenceState, recordAudioLevel } from './auto-voice';
+import { audioLevelRms, createSilenceState, MAX_RECORDING_MS, recordAudioLevel } from './auto-voice';
 
 // ---------------------------------------------------------------------------
 // Logika murni, bisa dites tanpa browser
@@ -619,9 +619,18 @@ interface RecordSession {
   now: () => number;
   finishing: boolean;
   cancelled: boolean;
+  deps: RecordDeps;
+  noSpeechRestarts: number;
+  abortController: AbortController | null;
+  manualTimer: ReturnType<typeof setTimeout> | null;
+  ended: boolean;
 }
 
 let recordSession: RecordSession | null = null;
+// Generation token: cancel atau start baru membatalkan start yang
+// izin mic-nya masih pending. Stream yang datang terlambat
+// langsung dihentikan, tidak bocor dan tidak merekam diam-diam.
+let recordGeneration = 0;
 
 export function isRecording(): boolean {
   return recordSession !== null && !recordSession.finishing;
@@ -654,13 +663,21 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-function cleanupRecordSession(current: RecordSession): void {
+function endRecordOnce(current: RecordSession): void {
+  if (current.ended) return;
+  current.ended = true;
+  current.callbacks.onEnd?.();
+}
+
+function cleanupRecordSession(current: RecordSession, keepRef = false): void {
   if (current.levelTimer) clearInterval(current.levelTimer);
   current.levelTimer = null;
+  if (current.manualTimer) clearTimeout(current.manualTimer);
+  current.manualTimer = null;
   current.stream.getTracks().forEach((track) => track.stop());
   if (current.audioCtx) void current.audioCtx.close().catch(() => undefined);
   current.audioCtx = null;
-  if (recordSession === current) recordSession = null;
+  if (!keepRef && recordSession === current) recordSession = null;
 }
 
 async function transcribeRecording(current: RecordSession): Promise<void> {
@@ -668,16 +685,25 @@ async function transcribeRecording(current: RecordSession): Promise<void> {
   try {
     const blob = new Blob(current.chunks, { type: current.mimeType || 'audio/webm' });
     if (blob.size === 0) throw new Error('empty');
+    if (current.cancelled) return;
     callbacks.onTranscribing?.();
     const audio = await blobToBase64(blob);
+    if (current.cancelled) return;
+    const controller = new AbortController();
+    current.abortController = controller;
     const response = await current.fetchImpl(STT_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ audio, mimeType: current.mimeType || 'audio/webm' }),
+      signal: controller.signal,
     });
+    // Mute atau sesi berakhir saat transkrip berjalan: hasil yang
+    // datang terlambat dibuang, tidak masuk kotak, tidak auto-send.
+    if (current.cancelled) return;
     const data = (await response.json().catch(() => null)) as
       | { text?: string; error?: string }
       | null;
+    if (current.cancelled) return;
     if (!response.ok || typeof data?.text !== 'string' || !data.text.trim()) {
       callbacks.onError({
         type: 'RECOGNITION_ERROR',
@@ -688,15 +714,18 @@ async function transcribeRecording(current: RecordSession): Promise<void> {
       });
       return;
     }
-    callbacks.onResult(data.text.trim());
+    if (!current.cancelled) callbacks.onResult(data.text.trim());
   } catch {
+    if (current.cancelled) return;
     callbacks.onError({
       type: 'RECOGNITION_ERROR',
       message: 'Transkrip jawaban gagal. Periksa koneksi, coba lagi, atau jawab dengan teks.',
       fallbackAvailable: true,
     });
   } finally {
-    callbacks.onEnd?.();
+    current.abortController = null;
+    if (recordSession === current) recordSession = null;
+    endRecordOnce(current);
   }
 }
 
@@ -709,7 +738,9 @@ export function finishRecording(): void {
   current.levelTimer = null;
   current.callbacks.onLevel?.(0);
   const done = () => {
-    cleanupRecordSession(current);
+    // Referensi sesi dipertahankan selama transkrip agar
+    // cancelRecording bisa membatalkan fetch STT-nya.
+    cleanupRecordSession(current, true);
     void transcribeRecording(current);
   };
   if (current.recorder.state === 'inactive') {
@@ -726,9 +757,12 @@ export function finishRecording(): void {
 
 /** Batalkan rekaman tanpa transkrip. Mute, jeda, mengetik, akhiri sesi. */
 export function cancelRecording(): void {
+  // Batalkan juga start yang izin mic-nya masih pending.
+  recordGeneration += 1;
   const current = recordSession;
   if (!current) return;
   current.cancelled = true;
+  current.abortController?.abort();
   current.finishing = true;
   if (current.levelTimer) clearInterval(current.levelTimer);
   current.levelTimer = null;
@@ -740,12 +774,50 @@ export function cancelRecording(): void {
   }
   cleanupRecordSession(current);
   current.callbacks.onLevel?.(0);
-  current.callbacks.onEnd?.();
+  endRecordOnce(current);
+}
+
+
+/**
+ * 30 detik tanpa suara: jangan berhenti total diam-diam. Beri
+ * pesan jelas dan nyalakan mic sekali lagi. Kedua kalinya tetap
+ * diam, berhenti dengan pesan dan arahan jawab teks.
+ */
+function handleNoSpeech(current: RecordSession): void {
+  const { callbacks, deps, noSpeechRestarts } = current;
+  current.cancelled = true;
+  current.finishing = true;
+  if (current.levelTimer) clearInterval(current.levelTimer);
+  current.levelTimer = null;
+  current.recorder.onstop = null;
+  try {
+    if (current.recorder.state !== 'inactive') current.recorder.stop();
+  } catch {
+    // Sudah berhenti.
+  }
+  cleanupRecordSession(current);
+  callbacks.onLevel?.(0);
+  if (noSpeechRestarts < 1) {
+    callbacks.onError({
+      type: 'RECOGNITION_ERROR',
+      message: 'Mic belum menangkap suara. Mic dinyalakan lagi sekali, bicara sekarang, atau jawab dengan teks.',
+      fallbackAvailable: true,
+    });
+    void startRecording(callbacks, deps, noSpeechRestarts + 1);
+    return;
+  }
+  callbacks.onError({
+    type: 'RECOGNITION_ERROR',
+    message: 'Suara tetap tidak terdengar. Dekatkan HP, bicara lebih keras, tekan Mic untuk mencoba lagi, atau jawab dengan teks.',
+    fallbackAvailable: true,
+  });
+  endRecordOnce(current);
 }
 
 export async function startRecording(
   callbacks: RecordCallbacks,
-  deps: RecordDeps = {}
+  deps: RecordDeps = {},
+  noSpeechRestarts = 0
 ): Promise<void> {
   const Ctor = deps.MediaRecorderCtor ?? (typeof MediaRecorder !== 'undefined' ? MediaRecorder : undefined);
   const getUserMedia =
@@ -763,6 +835,7 @@ export async function startRecording(
     return;
   }
   cancelRecording();
+  const generation = ++recordGeneration;
 
   let stream: MediaStream;
   try {
@@ -770,6 +843,7 @@ export async function startRecording(
       audio: { echoCancellation: true, noiseSuppression: true },
     });
   } catch {
+    if (generation !== recordGeneration) return;
     callbacks.onError({
       type: 'PERMISSION_DENIED',
       message:
@@ -777,6 +851,11 @@ export async function startRecording(
       fallbackAvailable: true,
     });
     callbacks.onEnd?.();
+    return;
+  }
+  if (generation !== recordGeneration) {
+    // Dibatalkan atau digantikan start lain saat izin pending.
+    stream.getTracks().forEach((track) => track.stop());
     return;
   }
 
@@ -797,6 +876,11 @@ export async function startRecording(
     now,
     finishing: false,
     cancelled: false,
+    deps,
+    noSpeechRestarts,
+    abortController: null,
+    manualTimer: null,
+    ended: false,
   };
   recordSession = current;
 
@@ -811,12 +895,15 @@ export async function startRecording(
       message: 'Rekaman gagal. Tekan Mic untuk mencoba lagi, atau jawab dengan teks.',
       fallbackAvailable: true,
     });
-    callbacks.onEnd?.();
+    endRecordOnce(current);
   };
 
   // Level suara asli dari AnalyserNode menggerakkan waveform dan
-  // deteksi hening. Tanpa AnalyserNode rekaman tetap jalan, user
-  // menekan Berhenti sendiri.
+  // deteksi hening. AudioContext baru sering lahir suspended dan
+  // analyser-nya membaca hening palsu, jadi resume dulu dan tunggu.
+  // Tetap suspended berarti tanpa deteksi hening: rekaman jalan,
+  // user menekan Berhenti sendiri, batas maksimal tetap menjaga.
+  let analyserReady = false;
   try {
     const Ctx =
       deps.AudioContextCtor ??
@@ -824,34 +911,48 @@ export async function startRecording(
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (Ctx) {
       const audioCtx = new Ctx();
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 2048;
-      source.connect(analyser);
       current.audioCtx = audioCtx;
-      current.analyser = analyser;
-      const samples = new Uint8Array(analyser.fftSize);
-      current.levelTimer = setInterval(() => {
-        if (recordSession !== current || current.finishing) return;
-        analyser.getByteTimeDomainData(samples);
-        const level = audioLevelRms(samples);
-        callbacks.onLevel?.(Math.min(1, level * 4));
-        const { state, decision } = recordAudioLevel(current.silence, level, current.now());
-        current.silence = state;
-        if (decision === 'stop' || decision === 'max-duration') {
-          finishRecording();
-        } else if (decision === 'no-speech') {
-          cancelRecording();
-          callbacks.onError({
-            type: 'RECOGNITION_ERROR',
-            message: 'Suara tidak terdengar. Dekatkan HP, bicara lebih keras, atau jawab dengan teks.',
-            fallbackAvailable: true,
-          });
-        }
-      }, 100);
+      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        await Promise.race([
+          audioCtx.resume().catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
+      if (generation !== recordGeneration || current.cancelled) {
+        stream.getTracks().forEach((track) => track.stop());
+        void audioCtx.close().catch(() => undefined);
+        if (recordSession === current) recordSession = null;
+        return;
+      }
+      if (!audioCtx.state || audioCtx.state === 'running') {
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 2048;
+        source.connect(analyser);
+        current.analyser = analyser;
+        analyserReady = true;
+        const samples = new Uint8Array(analyser.fftSize);
+        current.levelTimer = setInterval(() => {
+          if (recordSession !== current || current.finishing) return;
+          analyser.getByteTimeDomainData(samples);
+          const level = audioLevelRms(samples);
+          callbacks.onLevel?.(Math.min(1, level * 4));
+          const { state, decision } = recordAudioLevel(current.silence, level, current.now());
+          current.silence = state;
+          if (decision === 'stop' || decision === 'max-duration') {
+            finishRecording();
+          } else if (decision === 'no-speech') {
+            handleNoSpeech(current);
+          }
+        }, 100);
+      }
     }
   } catch {
     current.analyser = null;
+    analyserReady = false;
+  }
+  if (!analyserReady) {
+    current.manualTimer = setTimeout(() => finishRecording(), MAX_RECORDING_MS);
   }
 
   try {

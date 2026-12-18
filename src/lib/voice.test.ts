@@ -385,3 +385,183 @@ describe('rekaman MediaRecorder + transkrip server, siklus penuh', () => {
     expect(onEnd).toHaveBeenCalled();
   });
 });
+
+describe('temuan pakem PR #15: race mic, batal transkrip, AudioContext, no-speech', () => {
+  class MockRecorder2 {
+    static instances: MockRecorder2[] = [];
+    static isTypeSupported = (mime: string) => mime.startsWith('audio/webm');
+    state = 'inactive';
+    mimeType: string;
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_stream: unknown, options?: { mimeType?: string }) {
+      this.mimeType = options?.mimeType || 'audio/webm';
+      MockRecorder2.instances.push(this);
+    }
+    start = vi.fn(() => { this.state = 'recording'; });
+    stop = vi.fn(() => {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: new Blob(['audio-jawaban'], { type: this.mimeType }) });
+      this.onstop?.();
+    });
+  }
+  const makeStream = () => {
+    const track = { stop: vi.fn() };
+    return { track, stream: { getTracks: () => [track] } as unknown as MediaStream };
+  };
+  class RunningCtx {
+    state = 'running';
+    resume = vi.fn(async () => undefined);
+    createMediaStreamSource = () => ({ connect: vi.fn() });
+    createAnalyser = () => ({
+      fftSize: 4,
+      getByteTimeDomainData: (samples: Uint8Array) => samples.fill(128),
+    });
+    close = vi.fn(async () => undefined);
+  }
+
+  it('cancel saat izin pending membatalkan start, stream terlambat dihentikan', async () => {
+    const { startRecording, cancelRecording } = await import('./voice');
+    const { track, stream } = makeStream();
+    let resolveGum: (s: MediaStream) => void = () => undefined;
+    const onStart = vi.fn();
+    const before = MockRecorder2.instances.length;
+    const pending = startRecording(
+      { onStart, onResult: vi.fn(), onError: vi.fn(), onEnd: vi.fn() },
+      {
+        getUserMedia: () => new Promise<MediaStream>((r) => { resolveGum = r; }),
+        MediaRecorderCtor: MockRecorder2 as unknown as typeof MediaRecorder,
+      }
+    );
+    cancelRecording();
+    resolveGum(stream);
+    await pending;
+    expect(track.stop).toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(MockRecorder2.instances.length).toBe(before);
+  });
+
+  it('dua start bersamaan: yang pertama dihentikan, hanya satu merekam', async () => {
+    const { startRecording, cancelRecording } = await import('./voice');
+    const a = makeStream();
+    const b = makeStream();
+    const resolvers: ((s: MediaStream) => void)[] = [];
+    const gum = () => new Promise<MediaStream>((r) => resolvers.push(r));
+    const deps = {
+      getUserMedia: gum,
+      MediaRecorderCtor: MockRecorder2 as unknown as typeof MediaRecorder,
+      AudioContextCtor: RunningCtx as unknown as typeof AudioContext,
+    };
+    const first = startRecording({ onResult: vi.fn(), onError: vi.fn() }, deps);
+    const second = startRecording({ onResult: vi.fn(), onError: vi.fn() }, deps);
+    resolvers[0](a.stream);
+    resolvers[1](b.stream);
+    await Promise.all([first, second]);
+    expect(a.track.stop).toHaveBeenCalled();
+    expect(b.track.stop).not.toHaveBeenCalled();
+    cancelRecording();
+    expect(b.track.stop).toHaveBeenCalled();
+  });
+
+  it('cancel saat transkrip berjalan membatalkan fetch dan membuang hasil', async () => {
+    const { startRecording, finishRecording, cancelRecording } = await import('./voice');
+    const { stream } = makeStream();
+    let resolveFetch: (v: unknown) => void = () => undefined;
+    let seenSignal: AbortSignal | undefined;
+    const sttFetch = vi.fn((_url: string, init: { signal?: AbortSignal }) => {
+      seenSignal = init.signal;
+      return new Promise((r) => { resolveFetch = r; });
+    }) as unknown as typeof fetch;
+    const onResult = vi.fn();
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+    await startRecording(
+      { onResult, onError, onEnd },
+      {
+        fetchImpl: sttFetch,
+        getUserMedia: async () => stream,
+        MediaRecorderCtor: MockRecorder2 as unknown as typeof MediaRecorder,
+        AudioContextCtor: RunningCtx as unknown as typeof AudioContext,
+      }
+    );
+    finishRecording();
+    await vi.waitFor(() => expect(sttFetch).toHaveBeenCalled());
+    cancelRecording();
+    expect(seenSignal?.aborted).toBe(true);
+    resolveFetch({ ok: true, json: async () => ({ text: 'jawaban terlambat' }) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onResult).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('AudioContext suspended yang gagal resume: tanpa deteksi hening palsu, Berhenti manual jalan', async () => {
+    const { startRecording, finishRecording } = await import('./voice');
+    vi.useFakeTimers();
+    class SuspendedCtx {
+      state = 'suspended';
+      resume = vi.fn(async () => undefined); // tetap suspended
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+      createAnalyser = () => ({
+        fftSize: 4,
+        getByteTimeDomainData: (samples: Uint8Array) => samples.fill(128),
+      });
+      close = vi.fn(async () => undefined);
+    }
+    const { stream } = makeStream();
+    const sttFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ text: 'jawaban manual' }),
+    })) as unknown as typeof fetch;
+    const onResult = vi.fn();
+    const onError = vi.fn();
+    const onLevel = vi.fn();
+    await startRecording(
+      { onResult, onError, onLevel, onEnd: vi.fn() },
+      {
+        fetchImpl: sttFetch,
+        getUserMedia: async () => stream,
+        MediaRecorderCtor: MockRecorder2 as unknown as typeof MediaRecorder,
+        AudioContextCtor: SuspendedCtx as unknown as typeof AudioContext,
+      }
+    );
+    // Lewat batas no-speech 30 detik: tidak ada error hening palsu,
+    // rekaman tidak berhenti sendiri.
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(onError).not.toHaveBeenCalled();
+    expect(onLevel).not.toHaveBeenCalled();
+    finishRecording();
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith('jawaban manual'));
+    vi.useRealTimers();
+  });
+
+  it('no-speech 30 detik: pesan jelas dan mic menyala lagi sekali, lalu berhenti', async () => {
+    const { startRecording } = await import('./voice');
+    vi.useFakeTimers();
+    const streams = [makeStream(), makeStream()];
+    let gumCalls = 0;
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+    const onStart = vi.fn();
+    await startRecording(
+      { onStart, onResult: vi.fn(), onError, onEnd },
+      {
+        getUserMedia: async () => streams[Math.min(gumCalls++, 1)].stream,
+        MediaRecorderCtor: MockRecorder2 as unknown as typeof MediaRecorder,
+        AudioContextCtor: RunningCtx as unknown as typeof AudioContext,
+      }
+    );
+    expect(onStart).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30100);
+    // Restart sekali dengan pesan jelas, sesi belum berakhir.
+    expect(onError.mock.calls[0][0].message).toContain('dinyalakan lagi sekali');
+    expect(onStart).toHaveBeenCalledTimes(2);
+    expect(onEnd).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30100);
+    expect(onError.mock.calls[1][0].message).toContain('tetap tidak terdengar');
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onStart).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+});
