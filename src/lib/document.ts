@@ -54,9 +54,20 @@ export async function extractTextFromPDF(file: File): Promise<string> {
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
-      const pageText = textContent.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .join(' ');
+      // Kelompokkan item per baris dari koordinat Y. Menggabung semua
+      // dengan spasi menghapus struktur sampul, judul tidak bisa ditebak.
+      const rows = new Map<number, { x: number; str: string }[]>();
+      for (const item of textContent.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        const y = Math.round(item.transform[5]);
+        const row = rows.get(y) ?? [];
+        row.push({ x: item.transform[4], str: item.str });
+        rows.set(y, row);
+      }
+      const pageText = [...rows.entries()]
+        .sort((a, b) => b[0] - a[0])
+        .map(([, parts]) => parts.sort((a, b) => a.x - b.x).map((p) => p.str).join(' '))
+        .join('\n');
       fullText += pageText + '\n\n';
     }
 
