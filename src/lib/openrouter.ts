@@ -31,6 +31,26 @@ export function buildOpenRouterRequest(
 }
 
 /**
+ * Pangkas riwayat untuk mode gratis: server menolak total di atas
+ * 24000 karakter dan 40 pesan. System prompt dan prompt awal selalu
+ * dipertahankan, giliran tengah tertua dibuang lebih dulu.
+ */
+export function trimMessagesForFreeMode<T extends { role: string; content: string }>(
+  messages: T[],
+  maxChars = 22000,
+  maxMessages = 38
+): T[] {
+  const total = () => messages.reduce((sum, m) => sum + m.content.length, 0);
+  const kept = [...messages];
+  while (kept.length > 3 && (total() > maxChars || kept.length > maxMessages)) {
+    // Indeks 0 system, 1 prompt awal. Buang giliran tertua sesudahnya.
+    kept.splice(2, 1);
+    messages = kept;
+  }
+  return kept;
+}
+
+/**
  * Check if an error is an OpenRouter error response
  */
 function isOpenRouterError(
@@ -150,7 +170,7 @@ export async function sendMessage(
       const response = await fetch(MEOWLABS_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: requestBody.messages }),
+        body: JSON.stringify({ messages: trimMessagesForFreeMode(requestBody.messages) }),
         signal: controller.signal,
       });
       const data = (await response.json().catch(() => null)) as
@@ -212,15 +232,15 @@ export async function sendMessage(
  */
 export function generateInitialPrompt(
   thesisTitle: string,
-  thesisAbstract: string,
+  thesisContext: string,
   fieldOfStudy: string
 ): string {
   return `Mahasiswa akan sidang dengan judul: "${thesisTitle}"
 
 Bidang Studi: ${fieldOfStudy}
 
-Abstrak:
-${thesisAbstract}
+Konteks penelitian:
+${thesisContext}
 
 Mulailah sesi sidang dengan memperkenalkan diri sebagai dosen penguji, lalu ajukan pertanyaan pertama tentang penelitian ini. Fokus pada aspek yang paling penting untuk diuji.`;
 }
