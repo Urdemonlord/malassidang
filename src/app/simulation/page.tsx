@@ -13,6 +13,7 @@ import { extractThesisMeta } from '@/lib/thesis-extract';
 import { canAutoFill } from '@/lib/autofill';
 import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/lib/thesis-context';
 import { isVoiceSupported, requestMicPermission, speakIndonesian, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
+import { autoSendDecision, autoSendRemainingMs, cancelAutoSend, createAutoSendState, recordTranscript, shouldAutoListen, SILENCE_MS } from '@/lib/auto-voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
@@ -56,6 +57,19 @@ export default function SimulationPage() {
   const [micStarting, setMicStarting] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const micPermissionAsked = useRef(false);
+  const micPermissionDenied = useRef(false);
+  // Alur suara otomatis: penguji selesai bicara, mic menyala sendiri,
+  // jawaban terkirim setelah jeda hening. Bawaan menyala.
+  const [autoVoice, setAutoVoice] = useState(true);
+  const [autoCountdownMs, setAutoCountdownMs] = useState<number | null>(null);
+  const autoVoiceRef = useRef(true);
+  const mutedRef = useRef(false);
+  const pausedRef = useRef(false);
+  const autoBlockedRef = useRef(false);
+  const listeningRef = useRef(false);
+  const autoSendRef = useRef(createAutoSendState());
+  const sttUnsupportedTold = useRef(false);
+  const sendRef = useRef<(text?: string) => Promise<void>>(async () => {});
   const [transcript, setTranscript] = useState('');
   const [rightTab, setRightTab] = useState<'transkrip' | 'catatan'>('transkrip');
   const [notes, setNotes] = useState('');
@@ -63,6 +77,10 @@ export default function SimulationPage() {
   useEffect(() => {
     const savedKey = localStorage.getItem('openrouter-api-key');
     if (savedKey) setApiKey(savedKey);
+    if (localStorage.getItem('sidang-auto-voice') === '0') {
+      setAutoVoice(false);
+      autoVoiceRef.current = false;
+    }
     setVoiceSupport(isVoiceSupported());
   }, []);
 
@@ -84,26 +102,175 @@ export default function SimulationPage() {
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [step, isPaused]);
 
+  // Jeda hening: hasil final masuk lalu 2,5 detik tanpa suara baru,
+  // jawaban terkirim sendiri. Selama jeda, hitung mundur tampil dan
+  // Batal kirim bisa ditekan, atau user lanjut bicara.
+  useEffect(() => {
+    if (!isListening || !autoVoice) return;
+    const tick = setInterval(() => {
+      const now = Date.now();
+      const decision = autoSendDecision(autoSendRef.current, now);
+      if (decision === 'send') {
+        const text = autoSendRef.current.text;
+        autoSendRef.current = createAutoSendState();
+        setAutoCountdownMs(null);
+        if (text.trim()) void sendRef.current(text);
+      } else {
+        setAutoCountdownMs(autoSendRemainingMs(autoSendRef.current, now));
+      }
+    }, 200);
+    return () => clearInterval(tick);
+  }, [isListening, autoVoice]);
+
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const beginListening = async (interruptSpeech: boolean) => {
+    if (!voiceSupport.stt) {
+      setVoiceError('Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.');
+      return;
+    }
+    if (listeningRef.current) return;
+    if (micPermissionDenied.current) {
+      setVoiceError('Izin mikrofon ditolak. Ketuk ikon gembok di alamat browser, izinkan mikrofon untuk situs ini, lalu tekan Mic lagi. Atau jawab dengan teks.');
+      return;
+    }
+    // Menekan Mic menghentikan suara penguji, pengguna boleh menyela.
+    // Auto-listen tidak pernah menyela: mic hanya menyala setelah
+    // penguji selesai, agar suaranya tidak tertangkap sebagai jawaban.
+    if (interruptSpeech) {
+      stopAudio();
+      setIsSpeaking(false);
+    }
+    setVoiceError(null);
+    setMicStarting(true);
+    if (!micPermissionAsked.current) {
+      try {
+        await requestMicPermission();
+        micPermissionAsked.current = true;
+      } catch {
+        micPermissionDenied.current = true;
+        autoBlockedRef.current = true;
+        setMicStarting(false);
+        setVoiceError('Izin mikrofon ditolak. Alur otomatis berhenti, jawab dengan teks, atau izinkan mikrofon lewat ikon gembok di alamat browser lalu tekan Mic.');
+        return;
+      }
+    }
+    autoSendRef.current = createAutoSendState();
+    setAutoCountdownMs(null);
+    setTranscript('');
+    setInputMessage('');
+    listeningRef.current = true;
+    startListening({
+      onStart: () => {
+        setMicStarting(false);
+        setIsListening(true);
+      },
+      onResult: (text, isFinal) => {
+        // Interim dan final tampil live di kotak jawaban.
+        setTranscript(text);
+        setInputMessage(text);
+        autoSendRef.current = recordTranscript(autoSendRef.current, text, isFinal, Date.now());
+      },
+      onError: (error) => {
+        // Hening sesaat di alur otomatis bukan error untuk ditampilkan,
+        // recognition menyala lagi sendiri selama sesi mendengarkan.
+        if (autoVoiceRef.current && error.message.startsWith('Suara tidak terdengar')) return;
+        setVoiceError(error.message);
+        if (error.type === 'PERMISSION_DENIED') {
+          micPermissionDenied.current = true;
+          autoBlockedRef.current = true;
+        }
+      },
+      onEnd: () => {
+        listeningRef.current = false;
+        setMicStarting(false);
+        setIsListening(false);
+        setAutoCountdownMs(null);
+      },
+    });
+  };
+
+  const stopAutoListening = () => {
+    stopListening();
+    listeningRef.current = false;
+    setMicStarting(false);
+    setIsListening(false);
+    setAutoCountdownMs(null);
+    autoSendRef.current = createAutoSendState();
+  };
+
+  // Penguji selesai bicara atau suaranya gagal: mic menyala sendiri
+  // bila alur otomatis hidup. Watchdog TTS yang gagal tidak membuat
+  // sesi macet, mic tetap menyala setelah pesan tampil.
+  const maybeAutoListen = () => {
+    if (!autoVoiceRef.current) return;
+    if (!voiceSupport.stt) {
+      if (!sttUnsupportedTold.current) {
+        sttUnsupportedTold.current = true;
+        setVoiceError('Browser ini tidak mendukung input suara otomatis. Jawab dengan teks, atau buka di Chrome.');
+      }
+      return;
+    }
+    if (
+      shouldAutoListen({
+        autoEnabled: autoVoiceRef.current,
+        muted: mutedRef.current,
+        paused: pausedRef.current,
+        blocked: autoBlockedRef.current || micPermissionDenied.current,
+        speaking: false,
+        loading: false,
+        hasQuestion: true,
+        sttSupported: voiceSupport.stt,
+      })
+    ) {
+      void beginListening(false);
+    }
+  };
+
   // Status berbicara mengikuti event asli utterance di voice.ts.
   // Manual berarti tap Dengarkan, jalan pasti walau mute menyala.
   const speak = (text: string, manual = false) => {
     if (isMuted && !manual) return;
-    if (manual) setIsMuted(false);
+    if (manual) {
+      setIsMuted(false);
+      mutedRef.current = false;
+    }
     setVoiceError(null);
+    let autoListenFired = false;
+    const finishSpeaking = () => {
+      setIsSpeaking(false);
+      if (!autoListenFired) {
+        autoListenFired = true;
+        maybeAutoListen();
+      }
+    };
     void speakIndonesian(text, {
       onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
+      onEnd: finishSpeaking,
       onError: (message) => {
-        setIsSpeaking(false);
         setVoiceError(message);
+        finishSpeaking();
       },
     });
+  };
+
+  const toggleAutoVoice = () => {
+    const next = !autoVoice;
+    setAutoVoice(next);
+    autoVoiceRef.current = next;
+    localStorage.setItem('sidang-auto-voice', next ? '1' : '0');
+    if (!next) {
+      // Mati berarti alur manual lama. Mic yang sedang menyala tetap
+      // menyala, tapi jawaban tidak terkirim sendiri.
+      autoSendRef.current = cancelAutoSend(autoSendRef.current);
+      setAutoCountdownMs(null);
+    } else if (step === 'chat' && !isSpeaking && !state.isLoading) {
+      maybeAutoListen();
+    }
   };
 
   const handleSelectPersona = (persona: ExaminerPersona) => {
@@ -161,9 +328,6 @@ export default function SimulationPage() {
   };
 
   const handleStartSimulation = async () => {
-    // Tap ini gesture pengguna. Buka kunci audio sekarang, sebelum
-    // fetch pertanyaan, agar suara penguji tidak diblokir Chrome.
-    unlockAudio();
     const validation = validateThesisInput({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy });
     if (!validation.isValid) {
       const errors: Record<string, string> = {};
@@ -172,6 +336,24 @@ export default function SimulationPage() {
       return;
     }
     if (!state.currentPersona) return;
+    // Tap ini gesture pengguna. Buka kunci audio sekarang, sebelum
+    // fetch pertanyaan, agar suara penguji tidak diblokir Chrome.
+    unlockAudio();
+    // Izin mic diminta sekali di gesture yang sama bila alur otomatis
+    // menyala, agar auto-listen pertama tidak gagal izin. Ditolak
+    // berarti alur otomatis berhenti dengan pesan jelas, ketik tetap
+    // jalan, prompt tidak diulang.
+    if (autoVoiceRef.current && voiceSupport.stt && !micPermissionAsked.current && !micPermissionDenied.current) {
+      requestMicPermission()
+        .then(() => {
+          micPermissionAsked.current = true;
+        })
+        .catch(() => {
+          micPermissionDenied.current = true;
+          autoBlockedRef.current = true;
+          setVoiceError('Izin mikrofon ditolak. Alur otomatis berhenti, jawab dengan teks, atau izinkan mikrofon lewat ikon gembok di alamat browser lalu tekan Mic.');
+        });
+    }
 
     const session: SimulationSession = {
       id: `session-${Date.now()}`,
@@ -215,9 +397,8 @@ export default function SimulationPage() {
   const handleSendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? inputMessage).trim();
     if (!text || !state.currentPersona || state.isLoading) return;
-    stopListening();
+    stopAutoListening();
     stopAudio();
-    setIsListening(false);
     setIsSpeaking(false);
     const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: text, timestamp: new Date().toISOString() };
     addMessage(userMsg);
@@ -241,9 +422,8 @@ export default function SimulationPage() {
   const handleEndSession = async () => {
     if (timerRef.current) clearInterval(timerRef.current);
     stopAudio();
-    stopListening();
+    stopAutoListening();
     setIsSpeaking(false);
-    setIsListening(false);
     setLoading(true);
     setEvaluationFailed(false);
     try {
@@ -284,6 +464,8 @@ export default function SimulationPage() {
       setStep('feedback');
     }
   };
+
+  sendRef.current = handleSendMessage;
 
   const allPersonas = [...DEFAULT_PERSONAS, ...state.personas.filter((p) => p.isCustom)];
   const freeModels = availableModels.filter((m) => m.isFree);
@@ -547,56 +729,23 @@ export default function SimulationPage() {
   // Step 3: Simulation workspace, panggung video conference
   if (step === 'chat') {
     const handleToggleMute = () => {
-      if (isSpeaking) {
+      const next = !isMuted;
+      if (next) {
+        // Mute mematikan suara penguji dan auto-listen sekaligus.
         stopAudio();
         setIsSpeaking(false);
+        if (isListening || micStarting) stopAutoListening();
       }
-      setIsMuted(!isMuted);
+      setIsMuted(next);
+      mutedRef.current = next;
     };
 
-    const handleStartListening = async () => {
-      if (!voiceSupport.stt) {
-        setVoiceError('Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.');
-        return;
-      }
-      // Menekan Mic menghentikan suara penguji, pengguna boleh menyela.
-      stopAudio();
-      setIsSpeaking(false);
-      setVoiceError(null);
-      setMicStarting(true);
-      if (!micPermissionAsked.current) {
-        try {
-          await requestMicPermission();
-          micPermissionAsked.current = true;
-        } catch {
-          setMicStarting(false);
-          setVoiceError('Izin mikrofon ditolak. Ketuk ikon gembok di alamat browser, izinkan mikrofon untuk situs ini, lalu tekan Mic lagi. Atau jawab dengan teks.');
-          return;
-        }
-      }
-      setTranscript('');
-      startListening({
-        onStart: () => {
-          setMicStarting(false);
-          setIsListening(true);
-        },
-        onResult: (text) => {
-          // Interim dan final tampil live di kotak jawaban.
-          setTranscript(text);
-          setInputMessage(text);
-        },
-        onError: (error) => setVoiceError(error.message),
-        onEnd: () => {
-          setMicStarting(false);
-          setIsListening(false);
-        },
-      });
+    const handleStartListening = () => {
+      void beginListening(true);
     };
 
     const handleStopListening = () => {
-      stopListening();
-      setMicStarting(false);
-      setIsListening(false);
+      stopAutoListening();
       if (transcript) setInputMessage(transcript);
     };
 
@@ -609,7 +758,7 @@ export default function SimulationPage() {
         : state.isLoading
           ? 'Penguji berpikir'
           : isListening
-            ? 'Mendengarkan jawabanmu'
+            ? 'Mendengarkan, bicara sekarang'
             : 'Sesi Tanya Jawab';
 
     const controlButton = (
@@ -623,10 +772,10 @@ export default function SimulationPage() {
         disabled={opts.disabled}
         aria-pressed={opts.pressed}
         aria-label={label}
-        className="flex min-h-[56px] min-w-[52px] flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/10 disabled:opacity-40 sm:min-w-[64px] sm:text-xs"
+        className="flex min-h-[56px] min-w-[47px] flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[10px] font-medium text-white/85 transition-colors hover:bg-white/10 disabled:opacity-40 sm:min-w-[64px] sm:text-xs"
       >
         <span
-          className={`inline-flex h-11 w-11 items-center justify-center rounded-full ${
+          className={`inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-11 sm:w-11 ${
             opts.danger
               ? 'bg-danger text-white'
               : opts.active
@@ -717,7 +866,7 @@ export default function SimulationPage() {
                     <p className="mt-3 min-h-[24px] text-sm text-white/75" aria-live="polite">
                       {isSpeaking && 'Penguji berbicara...'}
                       {state.isLoading && !isSpeaking && 'Penguji berpikir...'}
-                      {isListening && 'Mendengarkan jawabanmu...'}
+                      {isListening && 'Mendengarkan, bicara sekarang...'}
                       {isPaused && !isListening && 'Sesi dijeda'}
                     </p>
                   </div>
@@ -761,10 +910,13 @@ export default function SimulationPage() {
                       isListening ? 'ring-2 ring-success' : 'ring-1 ring-white/15'
                     }`}
                   >
-                    <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+                    <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-11 sm:w-11 bg-primary text-sm font-semibold text-white">
                       A
                     </span>
                     <p className="mt-1.5 truncate text-xs font-medium text-white">Kamu</p>
+                    <p className={`text-[11px] font-medium ${isListening ? 'text-success' : 'text-white/50'}`}>
+                      {isListening ? 'Mendengarkan, bicara sekarang' : autoVoice ? 'Mic otomatis' : 'Mic manual'}
+                    </p>
                     <p className="flex items-center justify-center gap-1 text-[11px] text-white/60">
                       <Icon name={isListening ? 'mic' : 'mic-off'} className="h-3 w-3" />
                       <span className="font-mono tabular-nums">{formatTime(answerTime)}</span>
@@ -802,8 +954,13 @@ export default function SimulationPage() {
                           stopAudio();
                           setIsSpeaking(false);
                           if (isListening) handleStopListening();
+                          pausedRef.current = true;
+                          setIsPaused(true);
+                        } else {
+                          pausedRef.current = false;
+                          setIsPaused(false);
+                          if (currentQuestion && !state.isLoading) maybeAutoListen();
                         }
-                        setIsPaused(!isPaused);
                       },
                       { pressed: isPaused, active: isPaused }
                     )}
@@ -818,6 +975,12 @@ export default function SimulationPage() {
                       <Icon name="message" className="h-5 w-5" />,
                       () => handleSendMessage('Mohon jelaskan maksud pertanyaan terakhir dengan lebih sederhana.'),
                       { disabled: state.isLoading || !currentQuestion }
+                    )}
+                    {controlButton(
+                      'Otomatis',
+                      <Icon name="video" className="h-5 w-5" />,
+                      toggleAutoVoice,
+                      { pressed: autoVoice, active: autoVoice }
                     )}
                     {controlButton(
                       'Akhiri Sesi',
@@ -835,11 +998,38 @@ export default function SimulationPage() {
                   {micStarting
                     ? 'Menyiapkan mikrofon, izinkan bila browser bertanya...'
                     : isListening
-                      ? 'Sedang mendengarkan, jawabanmu tampil di kotak bawah. Tekan Berhenti bila selesai.'
+                      ? autoVoice
+                        ? 'Mendengarkan, bicara sekarang. Berhenti bicara sebentar, jawaban terkirim sendiri.'
+                        : 'Sedang mendengarkan, jawabanmu tampil di kotak bawah. Tekan Berhenti bila selesai.'
                       : voiceSupport.stt
-                        ? `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`
+                        ? autoVoice
+                          ? `Mode otomatis menyala. Mic menyala sendiri setelah penguji selesai bicara. Waktu jawaban ${formatTime(answerTime)}.`
+                          : `Tekan Mic untuk menjawab dengan suara. Waktu jawaban ${formatTime(answerTime)}.`
                         : 'Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.'}
                 </p>
+                {autoCountdownMs !== null && (
+                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-[#F2F7FF] p-3" role="status">
+                    <p className="text-sm font-medium text-ink">
+                      Mengirim jawaban dalam {(autoCountdownMs / 1000).toFixed(1).replace('.', ',')} detik.
+                      Lanjut bicara untuk menambah.
+                    </p>
+                    <span className="h-1.5 min-w-[80px] flex-1 overflow-hidden rounded bg-primary/20" aria-hidden="true">
+                      <span
+                        className="block h-full bg-primary transition-[width] duration-200"
+                        style={{ width: `${Math.round((autoCountdownMs / SILENCE_MS) * 100)}%` }}
+                      />
+                    </span>
+                    <button
+                      onClick={() => {
+                        autoSendRef.current = cancelAutoSend(autoSendRef.current);
+                        setAutoCountdownMs(null);
+                      }}
+                      className="inline-flex min-h-[44px] items-center rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:border-primary"
+                    >
+                      Batal kirim
+                    </button>
+                  </div>
+                )}
                 {voiceError && (
                   <p className="mt-3 rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger" role="alert">
                     {voiceError}
@@ -854,12 +1044,18 @@ export default function SimulationPage() {
                   <input
                     type="text"
                     value={inputMessage}
-                    onChange={(e) => setInputMessage(e.target.value)}
+                    onChange={(e) => {
+                      // Mengetik membatalkan auto-kirim dan mematikan mic,
+                      // agar hasil suara tidak menimpa ketikan.
+                      if (isListening || micStarting) stopAutoListening();
+                      autoSendRef.current = cancelAutoSend(autoSendRef.current);
+                      setAutoCountdownMs(null);
+                      setInputMessage(e.target.value);
+                    }}
                     onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
                     placeholder="Atau ketik jawaban Anda..."
                     aria-label="Jawaban teks"
                     disabled={state.isLoading || isPaused}
-                    readOnly={isListening}
                     className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
                   />
                   <button
