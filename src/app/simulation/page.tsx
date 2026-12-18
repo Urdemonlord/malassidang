@@ -9,6 +9,7 @@ import type { ExaminerPersona, Message, SimulationSession, SessionFeedback } fro
 import { validateThesisInput } from '@/lib/validation';
 import { sendMessage, generateInitialPrompt, generateFeedbackPrompt } from '@/lib/openrouter';
 import { extractTextFromFile } from '@/lib/document';
+import { extractThesisMeta } from '@/lib/thesis-extract';
 import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
 import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
@@ -38,6 +39,7 @@ export default function SimulationPage() {
   const [feedback, setFeedback] = useState<SessionFeedback | null>(null);
   const [evaluationFailed, setEvaluationFailed] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [autoFilled, setAutoFilled] = useState<string[]>([]);
   const [isExtracting, setIsExtracting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -113,13 +115,17 @@ export default function SimulationPage() {
       setUploadedFileName(file.name);
       setThesisFullContent(text);
 
-      const lines = text.split('\n').filter((l) => l.trim());
-      if (lines.length > 0 && !thesisTitle) {
-        const potentialTitle = lines[0].trim();
-        if (potentialTitle.length < 200) {
-          setThesisTitle(potentialTitle);
-        }
+      const meta = extractThesisMeta(text);
+      const filled: string[] = [];
+      if (meta.title && !thesisTitle) {
+        setThesisTitle(meta.title);
+        filled.push('judul');
       }
+      if (meta.fieldOfStudy && !fieldOfStudy) {
+        setFieldOfStudy(meta.fieldOfStudy);
+        filled.push('bidang studi');
+      }
+      setAutoFilled(filled);
 
       const lowerText = text.toLowerCase();
       const abstrakIndex = lowerText.indexOf('abstrak');
@@ -426,6 +432,11 @@ export default function SimulationPage() {
                   <p className="mt-2 text-xs text-secondary">
                     Upload file untuk mengirim isi skripsi ke AI penguji. File dibaca di browser kamu.
                   </p>
+                  {autoFilled.length > 0 && (
+                    <p className="mt-2 text-xs font-medium text-primary">
+                      {autoFilled.join(' dan ')} terisi otomatis dari dokumen. Periksa dan ubah bila perlu.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -441,7 +452,7 @@ export default function SimulationPage() {
                   id="thesis-title"
                   type="text"
                   value={thesisTitle}
-                  onChange={(e) => setThesisTitle(e.target.value)}
+                  onChange={(e) => { setThesisTitle(e.target.value); setAutoFilled((f) => f.filter((x) => x !== 'judul')); }}
                   className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.title ? 'border-danger' : 'border-line focus:border-primary'}`}
                   placeholder="Masukkan judul penelitian Anda"
                 />
@@ -453,7 +464,7 @@ export default function SimulationPage() {
                 <select
                   id="field-of-study"
                   value={fieldOfStudy}
-                  onChange={(e) => setFieldOfStudy(e.target.value)}
+                  onChange={(e) => { setFieldOfStudy(e.target.value); setAutoFilled((f) => f.filter((x) => x !== 'bidang studi')); }}
                   className={`w-full rounded-lg border px-4 py-3 focus:outline-none ${formErrors.fieldOfStudy ? 'border-danger' : 'border-line focus:border-primary'}`}
                 >
                   <option value="">Pilih bidang studi</option>
