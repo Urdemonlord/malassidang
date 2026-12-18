@@ -1,7 +1,12 @@
 // ==================== EXAMINER PERSONA ====================
+/** Gender suara penguji: laki-laki suara laki-laki, perempuan suara perempuan. */
+export type PersonaGender = 'male' | 'female';
+
 export interface ExaminerPersona {
   id: string;
   name: string;
+  /** Opsional hanya untuk persona custom lama di localStorage. */
+  gender?: PersonaGender;
   description: string;
   avatar: string;
   type: 'galak' | 'ramah' | 'detail' | 'random' | 'custom';

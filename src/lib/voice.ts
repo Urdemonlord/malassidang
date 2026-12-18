@@ -1,4 +1,5 @@
-import type { VoiceError } from './types';
+import type { PersonaGender, VoiceError } from './types';
+import { audioLevelRms, createSilenceState, recordAudioLevel } from './auto-voice';
 
 // ---------------------------------------------------------------------------
 // Logika murni, bisa dites tanpa browser
@@ -80,11 +81,16 @@ export function isFatalMicError(code: string): boolean {
 // Dukungan browser
 // ---------------------------------------------------------------------------
 
-export function isVoiceSupported(): { tts: boolean; stt: boolean } {
-  if (typeof window === 'undefined') return { tts: false, stt: false };
+export function isVoiceSupported(): { tts: boolean; stt: boolean; recorder: boolean } {
+  if (typeof window === 'undefined') return { tts: false, stt: false, recorder: false };
   return {
     tts: 'speechSynthesis' in window,
     stt: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+    // Jalur utama input suara: rekaman + transkrip server.
+    // SpeechRecognition hanya cadangan bila MediaRecorder tidak ada.
+    recorder:
+      typeof MediaRecorder !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia),
   };
 }
 
@@ -109,7 +115,7 @@ let audioContext: AudioContext | null = null;
  * diizinkan. Sekalian muat daftar voice agar speak tidak menunggu.
  */
 const TTS_ENDPOINT = 'https://api.meowlabs.id/sidang/tts';
-const audioCache = new Map<string, string>();
+const audioCache = new Map<string, { url: string; engine: string }>();
 let sharedAudio: HTMLAudioElement | null = null;
 let audioGeneration = 0;
 
@@ -155,7 +161,7 @@ export function unlockAudio(): void {
  * onstart/onend/onerror asli utterance, bukan tebakan.
  * Mengembalikan true bila suara benar-benar mulai.
  */
-function speakWithBrowser(text: string, callbacks: SpeakCallbacks = {}): Promise<boolean> {
+function speakWithBrowser(text: string, callbacks: SpeakCallbacks = {}, gender: PersonaGender = 'female'): Promise<boolean> {
   const chunks = splitSentences(text);
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     callbacks.onError?.('Browser ini tidak mendukung suara penguji. Baca pertanyaan di kartu, atau coba Chrome.');
@@ -202,7 +208,7 @@ function speakWithBrowser(text: string, callbacks: SpeakCallbacks = {}): Promise
         const utterance = new SpeechSynthesisUtterance(chunk);
         utterance.lang = 'id-ID';
         utterance.rate = 0.95;
-        utterance.pitch = 1;
+        utterance.pitch = gender === 'male' ? 0.7 : 1;
         utterance.volume = 1;
         if (voice) utterance.voice = voice;
 
@@ -256,39 +262,46 @@ function speakWithBrowser(text: string, callbacks: SpeakCallbacks = {}): Promise
 export async function speakIndonesian(
   text: string,
   callbacks: SpeakCallbacks = {},
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  gender: PersonaGender = 'female'
 ): Promise<boolean> {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean || typeof window === 'undefined') return false;
   const generation = ++audioGeneration;
   stopBrowserSpeech();
 
-  let url = audioCache.get(clean);
-  if (!url) {
+  const cacheKey = `${gender}:${clean}`;
+  let cached = audioCache.get(cacheKey);
+  if (!cached) {
     try {
       const response = await fetchImpl(TTS_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean.slice(0, 1000) }),
+        body: JSON.stringify({ text: clean.slice(0, 1000), gender }),
       });
       if (!response.ok) throw new Error(`tts-${response.status}`);
       const blob = await response.blob();
       if (blob.size === 0) throw new Error('tts-empty');
-      url = URL.createObjectURL(blob);
+      cached = {
+        url: URL.createObjectURL(blob),
+        engine: response.headers?.get?.('x-tts-engine') || 'google',
+      };
       if (audioCache.size >= 30) {
         const oldest = audioCache.keys().next().value;
         if (oldest) {
-          URL.revokeObjectURL(audioCache.get(oldest) as string);
+          URL.revokeObjectURL(audioCache.get(oldest)?.url as string);
           audioCache.delete(oldest);
         }
       }
-      audioCache.set(clean, url);
+      audioCache.set(cacheKey, cached);
     } catch {
       if (generation !== audioGeneration) return false;
       // Server gagal, cadangan suara browser.
-      return speakWithBrowser(clean, callbacks);
+      return speakWithBrowser(clean, callbacks, gender);
     }
   }
+  const url = cached.url;
+  const engine = cached.engine;
   if (generation !== audioGeneration) return false;
 
   const audio = getSharedAudio();
@@ -314,7 +327,7 @@ export async function speakIndonesian(
       if (generation !== audioGeneration) return;
       if (!started) {
         // Gagal putar sebelum mulai, coba suara browser sekali.
-        void speakWithBrowser(clean, callbacks).then(settle);
+        void speakWithBrowser(clean, callbacks, gender).then(settle);
         return;
       }
       callbacks.onError?.('Suara penguji terputus. Tekan tombol Dengarkan untuk mencoba lagi.');
@@ -323,9 +336,20 @@ export async function speakIndonesian(
     };
     audio.src = url as string;
     audio.currentTime = 0;
+    // Google hanya punya suara perempuan. Untuk penguji laki-laki
+    // pada fallback itu, pitch pemutaran diturunkan agar terdengar
+    // laki-laki. Edge Ardi sudah laki-laki asli, tidak disentuh.
+    const pitchDown = gender === 'male' && engine !== 'edge';
+    audio.playbackRate = pitchDown ? 0.78 : 1;
+    const pitchAudio = audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    pitchAudio.preservesPitch = !pitchDown;
+    pitchAudio.webkitPreservesPitch = !pitchDown;
     void audio.play().catch(() => {
       if (generation !== audioGeneration || started) return;
-      void speakWithBrowser(clean, callbacks).then(settle);
+      void speakWithBrowser(clean, callbacks, gender).then(settle);
     });
   });
 }
@@ -552,4 +576,295 @@ export function abortListening(): void {
   } catch {
     // Sudah berhenti, tidak apa-apa.
   }
+}
+
+// ---------------------------------------------------------------------------
+// Rekaman + transkrip server, jalur utama input suara.
+// SpeechRecognition browser tidak memasukkan suara Arya di HP-nya,
+// jadi jawaban direkam MediaRecorder lalu ditranskrip Whisper di
+// server Meow Labs. Rekaman tidak disimpan.
+// ---------------------------------------------------------------------------
+
+const STT_ENDPOINT = 'https://api.meowlabs.id/sidang/stt';
+
+export interface RecordCallbacks {
+  onStart?: () => void;
+  /** Level suara asli 0..1 dari AnalyserNode, untuk waveform. */
+  onLevel?: (level: number) => void;
+  onTranscribing?: () => void;
+  onResult: (transcript: string) => void;
+  onError: (error: VoiceError) => void;
+  onEnd?: () => void;
+}
+
+export interface RecordDeps {
+  fetchImpl?: typeof fetch;
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  MediaRecorderCtor?: typeof MediaRecorder;
+  AudioContextCtor?: typeof AudioContext;
+  now?: () => number;
+}
+
+interface RecordSession {
+  stream: MediaStream;
+  recorder: MediaRecorder;
+  chunks: Blob[];
+  mimeType: string;
+  callbacks: RecordCallbacks;
+  fetchImpl: typeof fetch;
+  analyser: AnalyserNode | null;
+  audioCtx: AudioContext | null;
+  levelTimer: ReturnType<typeof setInterval> | null;
+  silence: ReturnType<typeof createSilenceState>;
+  now: () => number;
+  finishing: boolean;
+  cancelled: boolean;
+}
+
+let recordSession: RecordSession | null = null;
+
+export function isRecording(): boolean {
+  return recordSession !== null && !recordSession.finishing;
+}
+
+function pickRecorderMimeType(Ctor: typeof MediaRecorder): string {
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (Ctor.isTypeSupported?.(candidate)) return candidate;
+    } catch {
+      // Lanjut ke kandidat berikutnya.
+    }
+  }
+  return '';
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < buffer.length; i += step) {
+    binary += String.fromCharCode(...buffer.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function cleanupRecordSession(current: RecordSession): void {
+  if (current.levelTimer) clearInterval(current.levelTimer);
+  current.levelTimer = null;
+  current.stream.getTracks().forEach((track) => track.stop());
+  if (current.audioCtx) void current.audioCtx.close().catch(() => undefined);
+  current.audioCtx = null;
+  if (recordSession === current) recordSession = null;
+}
+
+async function transcribeRecording(current: RecordSession): Promise<void> {
+  const { callbacks } = current;
+  try {
+    const blob = new Blob(current.chunks, { type: current.mimeType || 'audio/webm' });
+    if (blob.size === 0) throw new Error('empty');
+    callbacks.onTranscribing?.();
+    const audio = await blobToBase64(blob);
+    const response = await current.fetchImpl(STT_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audio, mimeType: current.mimeType || 'audio/webm' }),
+    });
+    const data = (await response.json().catch(() => null)) as
+      | { text?: string; error?: string }
+      | null;
+    if (!response.ok || typeof data?.text !== 'string' || !data.text.trim()) {
+      callbacks.onError({
+        type: 'RECOGNITION_ERROR',
+        message:
+          data?.error ||
+          'Transkrip jawaban gagal. Coba lagi, atau jawab dengan teks.',
+        fallbackAvailable: true,
+      });
+      return;
+    }
+    callbacks.onResult(data.text.trim());
+  } catch {
+    callbacks.onError({
+      type: 'RECOGNITION_ERROR',
+      message: 'Transkrip jawaban gagal. Periksa koneksi, coba lagi, atau jawab dengan teks.',
+      fallbackAvailable: true,
+    });
+  } finally {
+    callbacks.onEnd?.();
+  }
+}
+
+/** Berhenti merekam dan transkrip. Dipakai tombol Berhenti dan deteksi hening. */
+export function finishRecording(): void {
+  const current = recordSession;
+  if (!current || current.finishing) return;
+  current.finishing = true;
+  if (current.levelTimer) clearInterval(current.levelTimer);
+  current.levelTimer = null;
+  current.callbacks.onLevel?.(0);
+  const done = () => {
+    cleanupRecordSession(current);
+    void transcribeRecording(current);
+  };
+  if (current.recorder.state === 'inactive') {
+    done();
+    return;
+  }
+  current.recorder.onstop = done;
+  try {
+    current.recorder.stop();
+  } catch {
+    done();
+  }
+}
+
+/** Batalkan rekaman tanpa transkrip. Mute, jeda, mengetik, akhiri sesi. */
+export function cancelRecording(): void {
+  const current = recordSession;
+  if (!current) return;
+  current.cancelled = true;
+  current.finishing = true;
+  if (current.levelTimer) clearInterval(current.levelTimer);
+  current.levelTimer = null;
+  current.recorder.onstop = null;
+  try {
+    if (current.recorder.state !== 'inactive') current.recorder.stop();
+  } catch {
+    // Sudah berhenti.
+  }
+  cleanupRecordSession(current);
+  current.callbacks.onLevel?.(0);
+  current.callbacks.onEnd?.();
+}
+
+export async function startRecording(
+  callbacks: RecordCallbacks,
+  deps: RecordDeps = {}
+): Promise<void> {
+  const Ctor = deps.MediaRecorderCtor ?? (typeof MediaRecorder !== 'undefined' ? MediaRecorder : undefined);
+  const getUserMedia =
+    deps.getUserMedia ??
+    (navigator.mediaDevices?.getUserMedia
+      ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      : undefined);
+  if (!Ctor || !getUserMedia) {
+    callbacks.onError({
+      type: 'NOT_SUPPORTED',
+      message: 'Browser ini tidak mendukung rekaman suara. Jawab dengan teks, atau buka di Chrome.',
+      fallbackAvailable: true,
+    });
+    callbacks.onEnd?.();
+    return;
+  }
+  cancelRecording();
+
+  let stream: MediaStream;
+  try {
+    stream = await getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+  } catch {
+    callbacks.onError({
+      type: 'PERMISSION_DENIED',
+      message:
+        'Izin mikrofon ditolak. Ketuk ikon gembok di alamat browser, izinkan mikrofon untuk situs ini, lalu tekan Mic lagi. Atau jawab dengan teks.',
+      fallbackAvailable: true,
+    });
+    callbacks.onEnd?.();
+    return;
+  }
+
+  const mimeType = pickRecorderMimeType(Ctor);
+  const recorder = mimeType ? new Ctor(stream, { mimeType }) : new Ctor(stream);
+  const now = deps.now ?? Date.now;
+  const current: RecordSession = {
+    stream,
+    recorder,
+    chunks: [],
+    mimeType: recorder.mimeType || mimeType || 'audio/webm',
+    callbacks,
+    fetchImpl: deps.fetchImpl ?? fetch,
+    analyser: null,
+    audioCtx: null,
+    levelTimer: null,
+    silence: createSilenceState(now()),
+    now,
+    finishing: false,
+    cancelled: false,
+  };
+  recordSession = current;
+
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) current.chunks.push(event.data);
+  };
+  recorder.onerror = () => {
+    if (recordSession !== current || current.cancelled) return;
+    cleanupRecordSession(current);
+    callbacks.onError({
+      type: 'RECOGNITION_ERROR',
+      message: 'Rekaman gagal. Tekan Mic untuk mencoba lagi, atau jawab dengan teks.',
+      fallbackAvailable: true,
+    });
+    callbacks.onEnd?.();
+  };
+
+  // Level suara asli dari AnalyserNode menggerakkan waveform dan
+  // deteksi hening. Tanpa AnalyserNode rekaman tetap jalan, user
+  // menekan Berhenti sendiri.
+  try {
+    const Ctx =
+      deps.AudioContextCtor ??
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctx) {
+      const audioCtx = new Ctx();
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      current.audioCtx = audioCtx;
+      current.analyser = analyser;
+      const samples = new Uint8Array(analyser.fftSize);
+      current.levelTimer = setInterval(() => {
+        if (recordSession !== current || current.finishing) return;
+        analyser.getByteTimeDomainData(samples);
+        const level = audioLevelRms(samples);
+        callbacks.onLevel?.(Math.min(1, level * 4));
+        const { state, decision } = recordAudioLevel(current.silence, level, current.now());
+        current.silence = state;
+        if (decision === 'stop' || decision === 'max-duration') {
+          finishRecording();
+        } else if (decision === 'no-speech') {
+          cancelRecording();
+          callbacks.onError({
+            type: 'RECOGNITION_ERROR',
+            message: 'Suara tidak terdengar. Dekatkan HP, bicara lebih keras, atau jawab dengan teks.',
+            fallbackAvailable: true,
+          });
+        }
+      }, 100);
+    }
+  } catch {
+    current.analyser = null;
+  }
+
+  try {
+    recorder.start(250);
+  } catch {
+    cleanupRecordSession(current);
+    callbacks.onError({
+      type: 'RECOGNITION_ERROR',
+      message: 'Mikrofon gagal dimulai. Tekan Mic untuk mencoba lagi, atau jawab dengan teks.',
+      fallbackAvailable: true,
+    });
+    callbacks.onEnd?.();
+    return;
+  }
+  callbacks.onStart?.();
 }

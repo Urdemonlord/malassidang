@@ -7,6 +7,10 @@ import {
   createAutoSendState,
   recordTranscript,
   shouldAutoListen,
+  audioLevelRms,
+  createSilenceState,
+  recordAudioLevel,
+  NO_SPEECH_MS,
   type AutoListenContext,
 } from './auto-voice';
 import { speakIndonesian, startListening, stopListening } from './voice';
@@ -191,5 +195,39 @@ describe('siklus otomatis penuh, mock TTS dan recognition', () => {
     now = 2000 + SILENCE_MS;
     if (autoSendDecision(autoState, now) === 'send') sent.push(autoState.text);
     expect(sent).toEqual(['novelty saya adalah konteks perpustakaan desa']);
+  });
+});
+
+describe('deteksi hening rekaman dari level audio', () => {
+  it('hening sebelum bicara tidak menghentikan, suara lalu hening 2,5 detik berhenti', () => {
+    let state = createSilenceState(0);
+    let result = recordAudioLevel(state, 0.001, 5000);
+    expect(result.decision).toBe('continue');
+    state = result.state;
+    result = recordAudioLevel(state, 0.2, 6000);
+    expect(result.decision).toBe('continue');
+    state = result.state;
+    // Jeda napas 2 detik, belum berhenti.
+    result = recordAudioLevel(state, 0.001, 8000);
+    expect(result.decision).toBe('continue');
+    // Bicara lagi menggeser hening.
+    result = recordAudioLevel(result.state, 0.2, 8500);
+    state = result.state;
+    result = recordAudioLevel(state, 0.001, 8500 + SILENCE_MS - 1);
+    expect(result.decision).toBe('continue');
+    result = recordAudioLevel(state, 0.001, 8500 + SILENCE_MS);
+    expect(result.decision).toBe('stop');
+  });
+
+  it('tanpa suara sama sekali berhenti sebagai kosong', () => {
+    const state = createSilenceState(0);
+    expect(recordAudioLevel(state, 0.001, NO_SPEECH_MS - 1).decision).toBe('continue');
+    expect(recordAudioLevel(state, 0.001, NO_SPEECH_MS).decision).toBe('no-speech');
+  });
+
+  it('RMS hening nol, suara keras tinggi', () => {
+    expect(audioLevelRms(new Uint8Array([128, 128, 128]))).toBe(0);
+    expect(audioLevelRms(new Uint8Array([0, 255, 0, 255]))).toBeGreaterThan(0.9);
+    expect(audioLevelRms(new Uint8Array([]))).toBe(0);
   });
 });

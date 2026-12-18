@@ -3,6 +3,7 @@
 // Upstream: 9Router on the same host. The server key never leaves this process.
 
 import { createServer } from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const MAX_MESSAGES = 40;
@@ -14,12 +15,26 @@ export const ALLOWED_ORIGINS = new Set([
 ]);
 const ROLES = new Set(['system', 'user', 'assistant']);
 const UPSTREAM_URL = 'http://127.0.0.1:20129/v1/chat/completions';
+const STT_UPSTREAM_URL = 'http://127.0.0.1:20129/v1/audio/transcriptions';
+export const STT_MODEL = 'groq/whisper-large-v3-turbo';
 const UPSTREAM_TIMEOUT_MS = 90000;
 const MAX_BODY_BYTES = 256 * 1024;
 export const MAX_TTS_CHARS = 1000;
 const TTS_CHUNK_CHARS = 180;
 const TTS_TIMEOUT_MS = 30000;
 const TTS_CACHE_MAX = 50;
+export const MAX_STT_AUDIO_BYTES = 8 * 1024 * 1024;
+// Base64 membengkak sepertiga, tambah ruang untuk JSON pembungkus.
+const MAX_STT_BODY_BYTES = Math.ceil(MAX_STT_AUDIO_BYTES * 1.4) + 4096;
+const STT_TIMEOUT_MS = 60000;
+const STT_MIME_TYPES = new Map([
+  ['audio/webm', 'webm'],
+  ['audio/mp4', 'mp4'],
+  ['audio/mpeg', 'mp3'],
+  ['audio/wav', 'wav'],
+  ['audio/x-wav', 'wav'],
+  ['audio/ogg', 'ogg'],
+]);
 
 /**
  * Pure validation of the request payload.
@@ -86,8 +101,10 @@ export function createRateLimiter(limit = RATE_LIMIT_PER_HOUR, windowMs = 360000
 }
 
 /**
- * Pure validation for POST /tts. Returns { ok: true, text } or an
- * Indonesian error safe to show to the user.
+ * Pure validation for POST /tts. Returns { ok: true, text, gender }
+ * or an Indonesian error safe to show to the user. Gender menentukan
+ * suara penguji: laki-laki suara laki-laki, perempuan suara
+ * perempuan. Tanpa gender, bawaan perempuan seperti mesin lama.
  */
 export function validateTts(body) {
   if (!body || typeof body !== 'object' || typeof body.text !== 'string') {
@@ -101,7 +118,42 @@ export function validateTts(body) {
       error: `Teks terlalu panjang untuk dibuatkan suara. Maksimal ${MAX_TTS_CHARS} karakter.`,
     };
   }
-  return { ok: true, text };
+  const gender = body.gender === undefined ? 'female' : body.gender;
+  if (gender !== 'male' && gender !== 'female') {
+    return { ok: false, error: 'Gender suara tidak dikenal.' };
+  }
+  return { ok: true, text, gender };
+}
+
+/**
+ * Pure validation for POST /stt. Frontend mengirim rekaman
+ * MediaRecorder sebagai base64 JSON: webm/opus di Android, mp4 di
+ * Safari. Batas 8 MB cukup untuk jawaban lisan beberapa menit opus.
+ * Audio dan transkrip tidak pernah dicatat di log.
+ */
+export function validateStt(body) {
+  if (!body || typeof body !== 'object' || typeof body.audio !== 'string') {
+    return { ok: false, error: 'Format rekaman tidak valid.' };
+  }
+  const mimeType = typeof body.mimeType === 'string'
+    ? body.mimeType.split(';')[0].trim().toLowerCase()
+    : '';
+  const extension = STT_MIME_TYPES.get(mimeType);
+  if (!extension) {
+    return { ok: false, error: 'Format rekaman tidak didukung. Jawab dengan teks, atau coba browser lain.' };
+  }
+  const base64 = body.audio.replace(/\s/g, '');
+  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length % 4 !== 0) {
+    return { ok: false, error: 'Rekaman rusak. Coba bicara lagi, atau jawab dengan teks.' };
+  }
+  const audio = Buffer.from(base64, 'base64');
+  if (audio.length === 0) {
+    return { ok: false, error: 'Rekaman kosong. Coba bicara lagi, atau jawab dengan teks.' };
+  }
+  if (audio.length > MAX_STT_AUDIO_BYTES) {
+    return { ok: false, error: 'Rekaman terlalu panjang. Jawab lebih singkat, atau jawab dengan teks.' };
+  }
+  return { ok: true, audio, mimeType, extension };
 }
 
 /**
@@ -135,13 +187,144 @@ export function splitTtsChunks(text, maxLength = TTS_CHUNK_CHARS) {
 }
 
 /**
- * Synthesize Indonesian MP3. Engine: Google Translate TTS endpoint,
- * chunked. Proven to return playable MP3 from this host with zero
- * install. It is an unofficial endpoint, so failures surface as a
- * clean 502 and the browser falls back to speechSynthesis.
- * MP3 frames from the same encoder concatenate into one stream.
+ * Suara Edge TTS per gender persona. Ardi laki-laki, Gadis
+ * perempuan. Google TTS hanya punya satu suara perempuan dan
+ * terdengar sangat Google, jadi Edge mesin utama dan Google
+ * cadangan bila Edge gagal.
  */
-export async function synthesizeTts(text, fetchImpl = fetch) {
+export function edgeVoiceForGender(gender) {
+  return gender === 'male' ? 'id-ID-ArdiNeural' : 'id-ID-GadisNeural';
+}
+
+const EDGE_TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
+const EDGE_GEC_VERSION = '1-130.0.2849.68';
+const EDGE_TIMEOUT_MS = 15000;
+
+/**
+ * Token DRM Sec-MS-GEC yang sekarang diwajibkan Edge TTS: SHA-256
+ * dari ticks Windows yang dibulatkan ke 5 menit digabung trusted
+ * client token. Algoritma yang sama dipakai edge-tts.
+ */
+export function generateSecMsGec(nowMs = Date.now()) {
+  let ticks = Math.floor(nowMs / 1000) + 11644473600;
+  ticks -= ticks % 300;
+  ticks *= 10000000;
+  return createHash('sha256')
+    .update(`${ticks}${EDGE_TRUSTED_CLIENT_TOKEN}`, 'ascii')
+    .digest('hex')
+    .toUpperCase();
+}
+
+function escapeXml(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function buildEdgeSsml(text, gender) {
+  return (
+    "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'>" +
+    `<voice name='${edgeVoiceForGender(gender)}'>` +
+    `<prosody pitch='+0Hz' rate='+0%' volume='+0%'>${escapeXml(text)}</prosody>` +
+    '</voice></speak>'
+  );
+}
+
+/**
+ * Edge TTS lewat WebSocket bawaan Node, tanpa dependensi baru.
+ * Protokol readaloud: kirim speech.config lalu SSML, terima frame
+ * biner Path:audio berisi MP3, selesai di Path:turn.end.
+ * BELUM TERBUKTI dari sandbox: proxy sandbox merusak upgrade
+ * WebSocket ke speech.platform.bing.com. Bukti baru ada setelah
+ * deploy VPS. Kegagalan apa pun jatuh ke Google di synthesizeTts.
+ */
+export function synthesizeEdgeTts(text, gender, WebSocketImpl = globalThis.WebSocket) {
+  return new Promise((resolve, reject) => {
+    if (typeof WebSocketImpl !== 'function') {
+      reject(new Error('edge-websocket-unavailable'));
+      return;
+    }
+    const connectionId = randomUUID().replace(/-/g, '');
+    const url =
+      'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1' +
+      `?TrustedClientToken=${EDGE_TRUSTED_CLIENT_TOKEN}` +
+      `&Sec-MS-GEC=${generateSecMsGec()}` +
+      `&Sec-MS-GEC-Version=${EDGE_GEC_VERSION}` +
+      `&ConnectionId=${connectionId}`;
+    let ws;
+    try {
+      ws = new WebSocketImpl(url);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    const parts = [];
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      try { ws.close(); } catch { /* sudah tertutup */ }
+      fn(value);
+    };
+    const timeoutId = setTimeout(
+      () => finish(reject, new Error('edge-timeout')),
+      EDGE_TIMEOUT_MS
+    );
+    ws.addEventListener('open', () => {
+      const timestamp = new Date().toISOString();
+      ws.send(
+        `X-Timestamp:${timestamp}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
+          JSON.stringify({
+            context: {
+              synthesis: {
+                audio: {
+                  metadataoptions: { sentenceBoundaryEnabled: false, wordBoundaryEnabled: false },
+                  outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+                },
+              },
+            },
+          })
+      );
+      ws.send(
+        `X-RequestId:${connectionId}\r\nContent-Type:application/ssml+xml\r\n` +
+          `X-Timestamp:${timestamp}Z\r\nPath:ssml\r\n\r\n${buildEdgeSsml(text, gender)}`
+      );
+    });
+    ws.addEventListener('message', (event) => {
+      if (typeof event.data === 'string') {
+        if (event.data.includes('Path:turn.end')) {
+          if (parts.length === 0) finish(reject, new Error('edge-empty'));
+          else finish(resolve, Buffer.concat(parts));
+        }
+        return;
+      }
+      const buf = Buffer.from(event.data);
+      if (buf.length < 2) return;
+      const headerLength = buf.readUInt16BE(0);
+      const header = buf.subarray(2, 2 + headerLength).toString('utf8');
+      if (header.includes('Path:audio')) {
+        parts.push(buf.subarray(2 + headerLength));
+      }
+    });
+    ws.addEventListener('error', () => finish(reject, new Error('edge-websocket-error')));
+    ws.addEventListener('close', () => {
+      if (parts.length > 0) finish(resolve, Buffer.concat(parts));
+      else finish(reject, new Error('edge-closed-empty'));
+    });
+  });
+}
+
+/**
+ * Cadangan Google Translate TTS, chunked. Satu suara perempuan.
+ * Untuk persona laki-laki frontend menurunkan pitch pemutaran
+ * bila header X-Tts-Engine bilang google.
+ */
+export async function synthesizeGoogleTts(text, fetchImpl = fetch) {
   const parts = [];
   for (const chunk of splitTtsChunks(text)) {
     const url =
@@ -170,12 +353,66 @@ export async function synthesizeTts(text, fetchImpl = fetch) {
   return Buffer.concat(parts);
 }
 
+/**
+ * Sintesis suara penguji sesuai gender. Edge dulu, Google bila
+ * Edge gagal. Mengembalikan { audio, engine } agar frontend tahu
+ * perlu menurunkan pitch atau tidak.
+ */
+export async function synthesizeTts(text, gender = 'female', deps = {}) {
+  const edgeImpl = deps.edgeImpl ?? ((t, g) => synthesizeEdgeTts(t, g, deps.WebSocketImpl));
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  try {
+    const audio = await edgeImpl(text, gender);
+    if (!audio || audio.length === 0) throw new Error('edge-empty');
+    return { audio, engine: 'edge' };
+  } catch {
+    const audio = await synthesizeGoogleTts(text, fetchImpl);
+    return { audio, engine: 'google' };
+  }
+}
+
+/**
+ * Transkrip rekaman jawaban lewat 9Router STT, model Whisper
+ * Groq, bahasa Indonesia. Terbukti jalan dari VPS dengan key
+ * sidang yang sama dengan chat. Audio dan transkrip tidak
+ * disimpan dan tidak dicatat.
+ */
+export async function transcribeStt(validated, apiKey, fetchImpl = fetch) {
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([validated.audio], { type: validated.mimeType }),
+    `jawaban.${validated.extension}`
+  );
+  form.append('model', STT_MODEL);
+  form.append('language', 'id');
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), STT_TIMEOUT_MS);
+  try {
+    const upstream = await fetchImpl(STT_UPSTREAM_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok || typeof data?.text !== 'string') {
+      throw new Error(`stt-upstream-${upstream.status}`);
+    }
+    return data.text.trim();
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 function corsHeaders(origin) {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    // Frontend perlu tahu mesin suara untuk pitch persona laki-laki.
+    'Access-Control-Expose-Headers': 'X-Tts-Engine',
     Vary: 'Origin',
   };
 }
@@ -188,13 +425,13 @@ function sendJson(res, status, payload, origin) {
   res.end(JSON.stringify(payload));
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(new Error('body-too-large'));
         req.destroy();
         return;
@@ -206,11 +443,13 @@ function readBody(req) {
   });
 }
 
-export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl = synthesizeTts }) {
+export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl = synthesizeTts, sttImpl = null }) {
   const limiter = createRateLimiter();
   // Same limit as chat, separate bucket so voice does not eat chat quota.
   const ttsLimiter = createRateLimiter();
+  const sttLimiter = createRateLimiter();
   const ttsCache = new Map();
+  const transcribe = sttImpl ?? ((validated) => transcribeStt(validated, apiKey, fetchImpl));
 
   return createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -227,7 +466,7 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
       return;
     }
 
-    if (req.method !== 'POST' || (url.pathname !== '/chat' && url.pathname !== '/tts')) {
+    if (req.method !== 'POST' || (url.pathname !== '/chat' && url.pathname !== '/tts' && url.pathname !== '/stt')) {
       sendJson(res, 404, { error: 'Rute tidak ditemukan.' }, origin);
       return;
     }
@@ -239,7 +478,7 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
       req.socket.remoteAddress ||
       'unknown';
 
-    const activeLimiter = url.pathname === '/tts' ? ttsLimiter : limiter;
+    const activeLimiter = url.pathname === '/tts' ? ttsLimiter : url.pathname === '/stt' ? sttLimiter : limiter;
     if (!activeLimiter.allow(ip)) {
       sendJson(
         res,
@@ -255,7 +494,7 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
 
     let body;
     try {
-      body = JSON.parse(await readBody(req));
+      body = JSON.parse(await readBody(req, url.pathname === '/stt' ? MAX_STT_BODY_BYTES : MAX_BODY_BYTES));
     } catch {
       sendJson(res, 400, { error: 'Format permintaan tidak valid.' }, origin);
       return;
@@ -268,26 +507,62 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
         return;
       }
       try {
-        let audio = ttsCache.get(validatedTts.text);
-        if (!audio) {
-          audio = await ttsImpl(validatedTts.text);
+        const cacheKey = `${validatedTts.gender}:${validatedTts.text}`;
+        let result = ttsCache.get(cacheKey);
+        if (!result) {
+          result = await ttsImpl(validatedTts.text, validatedTts.gender);
           if (ttsCache.size >= TTS_CACHE_MAX) {
             ttsCache.delete(ttsCache.keys().next().value);
           }
-          ttsCache.set(validatedTts.text, audio);
+          ttsCache.set(cacheKey, result);
         }
         res.writeHead(200, {
           'Content-Type': 'audio/mpeg',
-          'Content-Length': audio.length,
+          'Content-Length': result.audio.length,
           'Cache-Control': 'private, max-age=3600',
+          'X-Tts-Engine': result.engine,
           ...corsHeaders(origin),
         });
-        res.end(audio);
+        res.end(result.audio);
       } catch {
         sendJson(
           res,
           502,
           { error: 'Suara penguji gagal dibuat. Baca pertanyaan di kartu, atau coba lagi.' },
+          origin
+        );
+      }
+      return;
+    }
+
+    if (url.pathname === '/stt') {
+      const validatedStt = validateStt(body);
+      if (!validatedStt.ok) {
+        sendJson(res, 400, { error: validatedStt.error }, origin);
+        return;
+      }
+      try {
+        const text = await transcribe(validatedStt);
+        if (!text) {
+          sendJson(
+            res,
+            422,
+            { error: 'Suara tidak terdengar jelas. Dekatkan HP, bicara lebih keras, atau jawab dengan teks.' },
+            origin
+          );
+          return;
+        }
+        sendJson(res, 200, { text }, origin);
+      } catch (error) {
+        const timedOut = error && error.name === 'AbortError';
+        sendJson(
+          res,
+          timedOut ? 504 : 502,
+          {
+            error: timedOut
+              ? 'Transkrip terlalu lama. Coba lagi, atau jawab dengan teks.'
+              : 'Transkrip jawaban gagal. Coba lagi, atau jawab dengan teks.',
+          },
           origin
         );
       }

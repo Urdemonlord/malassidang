@@ -55,7 +55,8 @@ export default function PrivacyPage() {
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li><strong className="text-ink">OpenRouter:</strong> Untuk akses ke model AI. Data percakapan dikirim ke OpenRouter sesuai kebijakan privasi mereka.</li>
                 <li><strong className="text-ink">Suara penguji:</strong> Teks pertanyaan penguji dikirim ke server Meow Labs untuk dibuatkan suara, termasuk di mode API key sendiri. Teks itu diteruskan ke layanan text-to-speech untuk disintesis dan tidak disimpan di server kami.</li>
-                <li><strong className="text-ink">Web Speech API:</strong> Untuk pengenalan suara jawaban Anda (diproses oleh browser) dan suara cadangan bila server suara gagal.</li>
+                <li><strong className="text-ink">Rekaman jawaban:</strong> Bila Anda menjawab dengan suara, rekaman jawaban dikirim ke server Meow Labs untuk ditranskrip menjadi teks, lalu diteruskan ke layanan transkripsi. Rekaman dan transkrip tidak disimpan di server kami. Ini berlaku juga di mode API key sendiri.</li>
+                <li><strong className="text-ink">Web Speech API:</strong> Hanya sebagai cadangan pengenalan suara bila browser tidak mendukung rekaman, dan suara cadangan bila server suara gagal.</li>
               </ul>
             </section>
 
