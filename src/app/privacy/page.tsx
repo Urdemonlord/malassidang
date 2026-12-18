@@ -34,7 +34,7 @@ export default function PrivacyPage() {
               <p className="mb-3">Kami mengutamakan privasi Anda:</p>
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li><strong className="text-ink">Penyimpanan Lokal:</strong> Semua data disimpan di browser Anda menggunakan localStorage</li>
-                <li><strong className="text-ink">Tidak Ada Server:</strong> Kami tidak menyimpan dokumen skripsi atau data pribadi Anda di server kami</li>
+                <li><strong className="text-ink">Mode Gratis:</strong> Isi yang Anda kirim diteruskan ke mesin Meow Labs untuk dijawab AI. Kami tidak menyimpan dokumen atau riwayat Anda di server</li>
                 <li><strong className="text-ink">API Key:</strong> API key OpenRouter Anda disimpan secara lokal dan tidak pernah dikirim ke server kami</li>
               </ul>
             </section>

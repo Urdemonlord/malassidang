@@ -6,9 +6,10 @@ import { useApp } from '@/lib/context';
 import { extractTextFromFile, getDocumentStats, chunkText } from '@/lib/document';
 import { sendMessage } from '@/lib/openrouter';
 import type { ReviewFeedback, DocumentError } from '@/lib/types';
+import { ModeSelect } from '@/components/ui';
 
 export default function ReviewPage() {
-  const { state, selectModel, setLoading, setError, availableModels } = useApp();
+  const { state, selectModel, setMode, setLoading, setError, availableModels } = useApp();
   
   const [apiKey, setApiKey] = useState('');
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
@@ -43,7 +44,7 @@ export default function ReviewPage() {
 
   const handleAnalyze = async () => {
     if (!documentText.trim()) { setError('Masukkan teks dokumen terlebih dahulu'); return; }
-    if (!apiKey) { setShowApiKeyInput(true); return; }
+    if (state.mode === 'byok' && !apiKey) { setShowApiKeyInput(true); return; }
 
     setIsAnalyzing(true); setFeedback([]); setError(null);
     try {
@@ -61,7 +62,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
         const response = await sendMessage(
           [{ id: 'review', role: 'user', content: prompt, timestamp: new Date().toISOString() }],
           'Kamu adalah reviewer akademik yang memberikan feedback konstruktif untuk skripsi/tesis.',
-          state.selectedModel, apiKey
+          state.selectedModel, apiKey, state.mode
         );
         const jsonMatch = response.match(/\[[\s\S]*\]/);
         if (jsonMatch) allFeedback.push(...JSON.parse(jsonMatch[0]) as ReviewFeedback[]);
@@ -127,6 +128,11 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
           )}
 
           <div className="mt-4 pt-4 border-t border-line">
+            <ModeSelect mode={state.mode} onChange={setMode} />
+          </div>
+
+          {state.mode === 'byok' && (
+          <div className="mt-4 pt-4 border-t border-line">
             <label htmlFor="review-model" className="block text-sm font-medium text-secondary mb-2">Model AI</label>
             <select id="review-model" value={state.selectedModel} onChange={(e) => selectModel(e.target.value)}
               className="w-full max-w-xs px-4 py-3 bg-surface border border-line rounded-lg text-ink focus:outline-none focus:border-primary">
@@ -145,6 +151,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
               Daftar model gratis diperbarui dari katalog OpenRouter.
             </p>
           </div>
+          )}
 
           <button onClick={handleAnalyze} disabled={!documentText.trim() || isAnalyzing}
             className="mt-4 w-full py-4 bg-primary text-white font-semibold rounded-lg hover:opacity-90 disabled:opacity-50">

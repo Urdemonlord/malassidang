@@ -26,7 +26,7 @@ export const metadata: Metadata = {
     default: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
     template: '%s | SidangAI',
   },
-  description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
+  description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis tanpa API key lewat mesin Meow Labs, atau pakai API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   keywords: [
     'sidang skripsi',
     'latihan sidang',
@@ -61,12 +61,12 @@ export const metadata: Metadata = {
     url: 'https://sidangah.meowlabs.id',
     siteName: 'SidangAI',
     title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
-    description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
+    description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis tanpa API key lewat mesin Meow Labs, atau pakai API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   },
   twitter: {
     card: 'summary_large_image',
     title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
-    description: 'Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri.',
+    description: 'Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis tanpa API key, atau pakai API key OpenRouter kamu sendiri.',
     creator: '@meowlabsid',
   },
   icons: {

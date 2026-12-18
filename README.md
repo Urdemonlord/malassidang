@@ -7,14 +7,19 @@ Situs live: https://sidangah.meowlabs.id
 
 ## Cara kerja
 
-SidangAI tidak punya server, akun, atau pembayaran.
-Kamu memakai API key OpenRouter kamu sendiri (BYOK, bring your own key).
-Key dan data sesi tersimpan lokal di browser kamu.
-Isi yang kamu kirim untuk simulasi diteruskan langsung dari browser ke OpenRouter.
+SidangAI tidak punya akun atau pembayaran. Ada dua mode mesin AI:
 
-Model gratis dipilih dari katalog OpenRouter.
-Daftar model gratis diperbarui saat aplikasi dibuka, jadi model yang sudah pensiun tidak dipakai lagi.
-Model berbayar memakai saldo API key kamu sendiri.
+1. Gratis tanpa API key (bawaan). Permintaan diteruskan ke mesin Meow Labs
+   di `https://api.meowlabs.id/sidang/chat`. Model dipilih server dan ada
+   batas pemakaian per jam, jadi mode ini tidak tanpa batas.
+2. API key OpenRouter kamu sendiri (BYOK, bring your own key). Kamu memilih
+   model sendiri. Key tersimpan lokal di browser dan permintaan diteruskan
+   langsung dari browser ke OpenRouter.
+
+Data sesi tersimpan lokal di browser kamu pada kedua mode.
+Daftar model gratis OpenRouter diperbarui saat aplikasi dibuka, jadi model
+yang sudah pensiun tidak dipakai lagi. Model berbayar memakai saldo API key
+kamu sendiri.
 
 ## Fitur
 
@@ -35,7 +40,9 @@ npm run dev
 ```
 
 Buka http://localhost:3000.
-Saat mulai simulasi, masukkan API key dari https://openrouter.ai/keys.
+Mode gratis tanpa API key langsung bisa dipakai selama endpoint Meow Labs
+bisa dihubungi. Mode key sendiri memakai API key dari
+https://openrouter.ai/keys.
 
 Perintah lain:
 
@@ -45,9 +52,23 @@ npm run build   # build produksi
 npm start       # jalankan build produksi
 ```
 
+## Server mode gratis
+
+`server/server.mjs` adalah mesin mode gratis. Node tanpa dependensi
+eksternal. Ia menerima `POST /chat`, membatasi pemakaian per IP, lalu
+meneruskan ke 9Router di host yang sama.
+
+```bash
+NINEROUTER_KEY=... node server/server.mjs   # PORT bawaan 3140
+```
+
+`NINEROUTER_KEY` wajib. `SIDANG_MODEL` opsional, bawaan
+`oc/deepseek-v4.1-flash-free`. Server bind ke 127.0.0.1, jadi publik
+mengaksesnya lewat reverse proxy, misalnya nginx di
+`api.meowlabs.id/sidang/chat`.
+
 ## Konfigurasi
 
-Tidak ada API key server.
 Dua variabel opsional untuk identitas situs di OpenRouter:
 
 ```bash

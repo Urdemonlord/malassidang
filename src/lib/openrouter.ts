@@ -1,7 +1,10 @@
-import type { Message, APIError, OpenRouterResponse } from './types';
+import type { AIMode, Message, APIError, OpenRouterResponse } from './types';
 
 const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// Free mode engine. The server picks the model and holds the key.
+const MEOWLABS_API_URL = 'https://api.meowlabs.id/sidang/chat';
 const TIMEOUT_MS = 30000;
+const MEOWLABS_TIMEOUT_MS = 100000;
 
 /**
  * Build the request body for OpenRouter API
@@ -123,19 +126,47 @@ export function handleAPIError(error: unknown): APIError {
 }
 
 /**
- * Send a message to OpenRouter API
+ * Send a message to the AI examiner.
+ * Mode 'meowlabs' (default): free, no API key, Meow Labs engine picks the model.
+ * Mode 'byok': the user's own OpenRouter key and chosen model.
  */
 export async function sendMessage(
   messages: Message[],
   systemPrompt: string,
   modelId: string,
-  apiKey: string
+  apiKey: string,
+  mode: AIMode = 'meowlabs'
 ): Promise<string> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    mode === 'meowlabs' ? MEOWLABS_TIMEOUT_MS : TIMEOUT_MS
+  );
 
   try {
     const requestBody = buildOpenRouterRequest(messages, systemPrompt, modelId);
+
+    if (mode === 'meowlabs') {
+      const response = await fetch(MEOWLABS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: requestBody.messages }),
+        signal: controller.signal,
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { content?: string; error?: string }
+        | null;
+      if (!response.ok || !data?.content) {
+        throw {
+          type: response.status === 429 ? 'RATE_LIMIT_ERROR' : 'SERVER_ERROR',
+          message:
+            data?.error ||
+            'Mesin AI Meow Labs sedang tidak bisa menjawab. Coba lagi, atau pakai API key kamu sendiri.',
+          retryable: true,
+        } satisfies APIError;
+      }
+      return data.content;
+    }
 
     const response = await fetch(OPENROUTER_API_URL, {
       method: 'POST',
@@ -149,8 +180,6 @@ export async function sendMessage(
       signal: controller.signal,
     });
 
-    clearTimeout(timeoutId);
-
     const data: OpenRouterResponse = await response.json();
 
     if (!response.ok || data.error) {
@@ -163,8 +192,18 @@ export async function sendMessage(
 
     return data.choices[0].message.content;
   } catch (error) {
-    clearTimeout(timeoutId);
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      'message' in error &&
+      'retryable' in error
+    ) {
+      throw error;
+    }
     throw handleAPIError(error);
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

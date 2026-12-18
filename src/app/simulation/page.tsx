@@ -10,14 +10,14 @@ import { validateThesisInput } from '@/lib/validation';
 import { sendMessage, generateInitialPrompt, generateFeedbackPrompt } from '@/lib/openrouter';
 import { extractTextFromFile } from '@/lib/document';
 import { isVoiceSupported, speakIndonesian, stopAudio, startListening, stopListening } from '@/lib/voice';
-import { Icon, Logo, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
+import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
 
 const STAGES = ['Pembukaan', 'Pemaparan Penelitian', 'Sesi Tanya Jawab', 'Kesimpulan'];
 
 export default function SimulationPage() {
-  const { state, selectPersona, addMessage, selectModel, setLoading, setError, startSession, endSession, availableModels } = useApp();
+  const { state, selectPersona, addMessage, selectModel, setMode, setLoading, setError, startSession, endSession, availableModels } = useApp();
 
   const [step, setStep] = useState<SimulationStep>('persona');
   const [apiKey, setApiKey] = useState('');
@@ -89,7 +89,7 @@ export default function SimulationPage() {
 
   const handleSelectPersona = (persona: ExaminerPersona) => {
     selectPersona(persona);
-    if (!apiKey) setShowApiKeyInput(true);
+    if (state.mode === 'byok' && !apiKey) setShowApiKeyInput(true);
     else setStep('thesis');
   };
 
@@ -164,7 +164,7 @@ export default function SimulationPage() {
       const contentForAI = thesisFullContent || thesisAbstract;
       const initialPrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
-      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey);
+      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       await speak(response);
@@ -185,7 +185,7 @@ export default function SimulationPage() {
 
     setLoading(true);
     try {
-      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey);
+      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       await speak(response);
@@ -207,7 +207,7 @@ export default function SimulationPage() {
       const feedbackResponse = await sendMessage(
         [{ id: 'feedback', role: 'user', content: feedbackPrompt, timestamp: new Date().toISOString() }],
         'Kamu adalah evaluator sidang yang memberikan feedback konstruktif. Berikan output dalam format JSON yang valid.',
-        state.selectedModel, apiKey
+        state.selectedModel, apiKey, state.mode
       );
       const jsonMatch = feedbackResponse.match(/\{[\s\S]*\}/);
       if (!jsonMatch) throw new Error('Respons evaluasi tidak berisi JSON');
@@ -352,7 +352,10 @@ export default function SimulationPage() {
             ))}
           </div>
 
-          <div className="mt-6">{modelSelect}</div>
+          <div className="mt-6 space-y-4">
+            <ModeSelect mode={state.mode} onChange={setMode} />
+            {state.mode === 'byok' && modelSelect}
+          </div>
           <p className="mt-4 text-sm text-secondary">
             Mau penguji dengan karakter sendiri?{' '}
             <Link href="/personas" className="font-medium text-primary hover:underline">
@@ -669,7 +672,7 @@ export default function SimulationPage() {
                           : 'Menunggu pertanyaan pertama'}
                     </p>
                     <p className="mt-1.5 text-lg font-medium leading-snug">
-                      {currentQuestion || (state.error ? 'Periksa API key kamu, lalu mulai sesi lagi.' : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
+                      {currentQuestion || (state.error ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah, lalu coba lagi.' : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
                     </p>
                   </div>
                 </div>
