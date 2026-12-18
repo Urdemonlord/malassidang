@@ -1,303 +1,280 @@
 import type { VoiceError } from './types';
 
-// Flag to track if voices have been loaded
-let voicesLoaded = false;
-let cachedIndonesianVoice: SpeechSynthesisVoice | null = null;
+// ---------------------------------------------------------------------------
+// Logika murni, bisa dites tanpa browser
+// ---------------------------------------------------------------------------
 
 /**
- * Load and cache Indonesian voice
+ * Pecah teks jadi potongan pendek per kalimat untuk TTS.
+ * Chrome memotong utterance panjang dan berhenti di tengah pada teks
+ * di atas kira-kira 15 detik. Potongan pendek yang diantrekan aman.
  */
-async function loadIndonesianVoice(): Promise<SpeechSynthesisVoice | null> {
-  if (cachedIndonesianVoice) return cachedIndonesianVoice;
-  if (!('speechSynthesis' in window)) return null;
+export function splitSentences(text: string, maxLength = 180): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
 
-  return new Promise((resolve) => {
-    const checkVoices = () => {
-      const voices = window.speechSynthesis.getVoices();
-      if (voices.length === 0) return false;
+  const sentences = clean.match(/[^.!?…]+[.!?…]+["'”’)\]]*\s*|[^.!?…]+$/g) ?? [clean];
+  const chunks: string[] = [];
 
-      // Find Indonesian voice with priority
-      const indonesianVoice = voices.find(v => v.lang === 'id-ID') ||
-        voices.find(v => v.lang.startsWith('id')) ||
-        voices.find(v => v.lang === 'in-ID') ||
-        voices.find(v => v.lang.startsWith('in')) ||
-        voices.find(v => v.name.toLowerCase().includes('indonesia'));
-
-      if (indonesianVoice) {
-        cachedIndonesianVoice = indonesianVoice;
-        console.log('Found Indonesian voice:', indonesianVoice.name, indonesianVoice.lang);
-      } else {
-        console.log('No Indonesian voice found. Available:', voices.map(v => `${v.name}(${v.lang})`).slice(0, 10));
-      }
-      
-      voicesLoaded = true;
-      resolve(cachedIndonesianVoice);
-      return true;
-    };
-
-    // Try immediately
-    if (checkVoices()) return;
-
-    // Wait for voices to load
-    window.speechSynthesis.onvoiceschanged = () => {
-      checkVoices();
-    };
-
-    // Fallback timeout
-    setTimeout(() => {
-      if (!voicesLoaded) {
-        checkVoices();
-        resolve(cachedIndonesianVoice);
-      }
-    }, 2000);
-  });
-}
-
-/**
- * Text-to-Speech using Web Speech API with Indonesian voice
- * Falls back to default voice if Indonesian not available
- */
-export async function speakIndonesian(text: string): Promise<void> {
-  if (!('speechSynthesis' in window)) {
-    console.error('Speech synthesis not supported');
-    return;
-  }
-
-  // Stop any ongoing speech
-  window.speechSynthesis.cancel();
-
-  // Load Indonesian voice
-  const indonesianVoice = await loadIndonesianVoice();
-
-  return new Promise((resolve) => {
-    const utterance = new SpeechSynthesisUtterance(text);
-    
-    // Set Indonesian language
-    utterance.lang = 'id-ID';
-    utterance.rate = 0.9;
-    utterance.pitch = 1;
-    utterance.volume = 1;
-
-    // Use Indonesian voice if found
-    if (indonesianVoice) {
-      utterance.voice = indonesianVoice;
+  for (const raw of sentences) {
+    let rest = raw.trim();
+    while (rest.length > maxLength) {
+      // Potong di koma atau spasi terakhir sebelum batas, jangan di tengah kata.
+      let cut = rest.lastIndexOf(', ', maxLength);
+      if (cut < maxLength * 0.4) cut = rest.lastIndexOf(' ', maxLength);
+      if (cut <= 0) cut = maxLength;
+      chunks.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
     }
-
-    utterance.onend = () => resolve();
-    utterance.onerror = (event) => {
-      console.error('Speech error:', event.error);
-      resolve();
-    };
-
-    // Chrome bug workaround: speech stops after ~15 seconds
-    // Split long text and use resume trick
-    const resumeInfinity = () => {
-      if (window.speechSynthesis.speaking) {
-        window.speechSynthesis.pause();
-        window.speechSynthesis.resume();
-        setTimeout(resumeInfinity, 10000);
-      }
-    };
-
-    window.speechSynthesis.speak(utterance);
-    setTimeout(resumeInfinity, 10000);
-  });
-}
-
-/**
- * Stop audio/speech playback
- */
-export function stopAudio(): void {
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+    if (rest) chunks.push(rest);
   }
+  return chunks.filter(Boolean);
 }
 
-/**
- * Check if currently speaking
- */
-export function isAudioPlaying(): boolean {
-  if ('speechSynthesis' in window) {
-    return window.speechSynthesis.speaking;
-  }
-  return false;
-}
-
-/**
- * Check if Web Speech API is supported
- */
-export function isVoiceSupported(): {
-  tts: boolean;
-  stt: boolean;
-} {
-  if (typeof window === 'undefined') {
-    return { tts: false, stt: false };
-  }
-
-  const tts = 'speechSynthesis' in window;
-  const stt = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
-
-  return { tts, stt };
-}
-
-/**
- * Get available voices, waiting for them to load if necessary
- */
-function getVoicesAsync(): Promise<SpeechSynthesisVoice[]> {
-  return new Promise((resolve) => {
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      resolve(voices);
-      return;
-    }
-    
-    // Wait for voices to load
-    window.speechSynthesis.onvoiceschanged = () => {
-      resolve(window.speechSynthesis.getVoices());
-    };
-    
-    // Fallback timeout
-    setTimeout(() => {
-      resolve(window.speechSynthesis.getVoices());
-    }, 1000);
-  });
-}
-
-/**
- * Find the best Indonesian voice
- */
-function findIndonesianVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  // Priority order for Indonesian voices
-  const priorities = [
-    (v: SpeechSynthesisVoice) => v.lang === 'id-ID' && v.localService === false, // Cloud Indonesian
-    (v: SpeechSynthesisVoice) => v.lang === 'id-ID', // Any id-ID
-    (v: SpeechSynthesisVoice) => v.lang.startsWith('id'), // Any id-*
-    (v: SpeechSynthesisVoice) => v.lang === 'in-ID', // Legacy Indonesian code
-    (v: SpeechSynthesisVoice) => v.lang.startsWith('in'), // Any in-*
+/** Pilih voice Indonesia terbaik dari daftar yang sudah termuat. */
+export function pickIndonesianVoice(
+  voices: SpeechSynthesisVoice[]
+): SpeechSynthesisVoice | null {
+  const priorities: ((v: SpeechSynthesisVoice) => boolean)[] = [
+    (v) => v.lang === 'id-ID' && !v.localService,
+    (v) => v.lang === 'id-ID',
+    (v) => v.lang.toLowerCase().startsWith('id'),
+    (v) => v.lang === 'in-ID',
+    (v) => v.lang.toLowerCase().startsWith('in'),
+    (v) => v.name.toLowerCase().includes('indonesia'),
   ];
-  
   for (const check of priorities) {
     const voice = voices.find(check);
     if (voice) return voice;
   }
-  
   return null;
 }
 
+/** Pesan Indonesia yang jelas untuk tiap error SpeechRecognition. */
+export function micErrorMessage(code: string): string {
+  switch (code) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'Izin mikrofon ditolak. Ketuk ikon gembok di alamat browser, izinkan mikrofon untuk situs ini, lalu tekan Mic lagi. Atau jawab dengan teks.';
+    case 'no-speech':
+      return 'Suara tidak terdengar. Dekatkan HP, bicara lebih keras, atau jawab dengan teks.';
+    case 'network':
+      return 'Pengenalan suara butuh internet dan koneksinya gagal. Periksa koneksi, lalu tekan Mic lagi, atau jawab dengan teks.';
+    case 'audio-capture':
+      return 'Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain. Tutup aplikasi lain itu, lalu tekan Mic lagi, atau jawab dengan teks.';
+    case 'language-not-supported':
+      return 'Browser ini tidak mendukung pengenalan suara Bahasa Indonesia. Jawab dengan teks.';
+    case 'aborted':
+      return 'Pengenalan suara terhenti. Tekan Mic untuk mencoba lagi, atau jawab dengan teks.';
+    default:
+      return `Pengenalan suara gagal (${code}). Tekan Mic untuk mencoba lagi, atau jawab dengan teks.`;
+  }
+}
+
+/** Error mic yang menghentikan sesi, bukan sekadar peringatan. */
+export function isFatalMicError(code: string): boolean {
+  return ['not-allowed', 'service-not-allowed', 'network', 'audio-capture', 'language-not-supported'].includes(code);
+}
+
+// ---------------------------------------------------------------------------
+// Dukungan browser
+// ---------------------------------------------------------------------------
+
+export function isVoiceSupported(): { tts: boolean; stt: boolean } {
+  if (typeof window === 'undefined') return { tts: false, stt: false };
+  return {
+    tts: 'speechSynthesis' in window,
+    stt: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// TTS
+// ---------------------------------------------------------------------------
+
+export interface SpeakCallbacks {
+  onStart?: () => void;
+  onEnd?: () => void;
+  onError?: (message: string) => void;
+}
+
+let speakGeneration = 0;
+let audioContext: AudioContext | null = null;
+
 /**
- * Text-to-Speech: Speak text using Web Speech API with Indonesian voice
+ * Buka kunci audio di dalam gesture pengguna, misalnya tap
+ * "Mulai Simulasi". Chrome Android memblokir speechSynthesis yang
+ * dipanggil setelah fetch async tanpa gesture. Utterance kosong di
+ * gesture yang sama membuat speak berikutnya, walau setelah fetch,
+ * diizinkan. Sekalian muat daftar voice agar speak tidak menunggu.
  */
-export function speak(text: string, lang: string = 'id-ID'): Promise<void> {
-  return new Promise(async (resolve, reject) => {
-    if (!('speechSynthesis' in window)) {
-      reject({
-        type: 'NOT_SUPPORTED',
-        message: 'Browser Anda tidak mendukung Text-to-Speech. Gunakan Chrome atau Edge.',
-        fallbackAvailable: true,
-      } as VoiceError);
-      return;
+export function unlockAudio(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctx) {
+      audioContext = audioContext ?? new Ctx();
+      if (audioContext.state === 'suspended') void audioContext.resume();
     }
+  } catch {
+    // AudioContext hanya pengaman tambahan, bukan syarat.
+  }
+  if (!('speechSynthesis' in window)) return;
+  window.speechSynthesis.getVoices();
+  const unlock = new SpeechSynthesisUtterance(' ');
+  unlock.volume = 0;
+  unlock.lang = 'id-ID';
+  window.speechSynthesis.speak(unlock);
+}
 
-    // Cancel any ongoing speech
-    window.speechSynthesis.cancel();
+/**
+ * Bacakan teks Bahasa Indonesia. Status berbicara mengikuti event
+ * onstart/onend/onerror asli utterance, bukan tebakan.
+ * Mengembalikan true bila suara benar-benar mulai.
+ */
+export function speakIndonesian(text: string, callbacks: SpeakCallbacks = {}): Promise<boolean> {
+  const chunks = splitSentences(text);
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    callbacks.onError?.('Browser ini tidak mendukung suara penguji. Baca pertanyaan di kartu, atau coba Chrome.');
+    return Promise.resolve(false);
+  }
+  if (chunks.length === 0) return Promise.resolve(false);
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang;
-    utterance.rate = 0.95; // Slightly slower for clarity
-    utterance.pitch = 1;
-    utterance.volume = 1;
+  const generation = ++speakGeneration;
+  const synth = window.speechSynthesis;
+  const wasSpeaking = synth.speaking || synth.pending;
+  if (wasSpeaking) synth.cancel();
 
-    // Wait for voices and find Indonesian voice
-    const voices = await getVoicesAsync();
-    const indonesianVoice = findIndonesianVoice(voices);
-    
-    if (indonesianVoice) {
-      utterance.voice = indonesianVoice;
-      console.log('Using Indonesian voice:', indonesianVoice.name, indonesianVoice.lang);
-    } else {
-      console.log('No Indonesian voice found, using default. Available voices:', 
-        voices.map(v => `${v.name} (${v.lang})`).join(', '));
-    }
-
-    utterance.onend = () => resolve();
-    utterance.onerror = (event) => {
-      // Don't reject on 'interrupted' error (happens when speech is cancelled)
-      if (event.error === 'interrupted' || event.error === 'canceled') {
-        resolve();
-        return;
-      }
-      reject({
-        type: 'SYNTHESIS_ERROR',
-        message: `Gagal memutar suara: ${event.error}`,
-        fallbackAvailable: true,
-      } as VoiceError);
+  return new Promise<boolean>((resolve) => {
+    let started = false;
+    let finished = 0;
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
     };
 
-    window.speechSynthesis.speak(utterance);
+    const queueChunks = () => {
+      if (generation !== speakGeneration) {
+        settle(false);
+        return;
+      }
+      // Voice dipilih sinkron dari yang sudah termuat. Menunggu
+      // voiceschanged di sini membunuh gesture dan menunda suara.
+      const voice = pickIndonesianVoice(synth.getVoices());
+      synth.resume();
+
+      // Watchdog: utterance yang diblokir tidak pernah memicu onstart
+      // maupun onerror. Tanpa ini UI mengira penguji berbicara selamanya.
+      const watchdog = setTimeout(() => {
+        if (!started && generation === speakGeneration) {
+          callbacks.onError?.('Suara penguji tidak mulai. Tekan tombol Dengarkan pada kartu pertanyaan.');
+          callbacks.onEnd?.();
+          settle(false);
+        }
+      }, 2000);
+
+      chunks.forEach((chunk, index) => {
+        const utterance = new SpeechSynthesisUtterance(chunk);
+        utterance.lang = 'id-ID';
+        utterance.rate = 0.95;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+        if (voice) utterance.voice = voice;
+
+        utterance.onstart = () => {
+          if (generation !== speakGeneration || started) return;
+          started = true;
+          clearTimeout(watchdog);
+          callbacks.onStart?.();
+        };
+        utterance.onend = () => {
+          if (generation !== speakGeneration) return;
+          finished += 1;
+          if (finished >= chunks.length) {
+            callbacks.onEnd?.();
+            settle(started);
+          }
+        };
+        utterance.onerror = (event) => {
+          if (generation !== speakGeneration) return;
+          clearTimeout(watchdog);
+          if (event.error === 'interrupted' || event.error === 'canceled') {
+            callbacks.onEnd?.();
+            settle(started);
+            return;
+          }
+          callbacks.onError?.(`Suara penguji gagal (${event.error}). Tekan tombol Dengarkan untuk mencoba lagi.`);
+          callbacks.onEnd?.();
+          settle(false);
+        };
+        void index;
+        synth.speak(utterance);
+      });
+    };
+
+    // cancel() lalu speak() dalam tick yang sama membatalkan utterance
+    // baru di Chrome. Beri jeda aman hanya bila memang ada yang dibatalkan,
+    // agar tap manual Dengarkan tetap sinkron dengan gesture.
+    if (wasSpeaking) setTimeout(queueChunks, 150);
+    else queueChunks();
   });
 }
 
-/**
- * Stop any ongoing speech
- */
-export function stopSpeaking(): void {
-  if ('speechSynthesis' in window) {
+/** Alias lama, tetap ada untuk pemakai lain. */
+export function speak(text: string, _lang: string = 'id-ID'): Promise<void> {
+  void _lang;
+  return speakIndonesian(text).then(() => undefined);
+}
+
+export function stopAudio(): void {
+  speakGeneration += 1;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
 }
 
-/**
- * Check if currently speaking
- */
-export function isSpeaking(): boolean {
-  if ('speechSynthesis' in window) {
-    return window.speechSynthesis.speaking;
-  }
-  return false;
+export function stopSpeaking(): void {
+  stopAudio();
 }
 
-// Speech Recognition types
+export function isSpeaking(): boolean {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window
+    ? window.speechSynthesis.speaking
+    : false;
+}
+
+export function isAudioPlaying(): boolean {
+  return isSpeaking();
+}
+
+// ---------------------------------------------------------------------------
+// Speech recognition
+// ---------------------------------------------------------------------------
+
 interface SpeechRecognitionInstance {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
+  maxAlternatives: number;
   onresult: ((event: SpeechRecognitionEventCustom) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventCustom) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
 }
 
 interface SpeechRecognitionEventCustom {
-  results: SpeechRecognitionResultListCustom;
+  results: {
+    length: number;
+    [index: number]: { isFinal: boolean; [index: number]: { transcript: string } };
+  };
   resultIndex: number;
 }
 
-interface SpeechRecognitionResultListCustom {
-  length: number;
-  item(index: number): SpeechRecognitionResultCustom;
-  [index: number]: SpeechRecognitionResultCustom;
-}
-
-interface SpeechRecognitionResultCustom {
-  isFinal: boolean;
-  length: number;
-  item(index: number): SpeechRecognitionAlternativeCustom;
-  [index: number]: SpeechRecognitionAlternativeCustom;
-}
-
-interface SpeechRecognitionAlternativeCustom {
-  transcript: string;
-  confidence: number;
-}
-
-interface SpeechRecognitionErrorEventCustom {
-  error: string;
-  message: string;
-}
-
-// Constructor type for SpeechRecognition
 interface SpeechRecognitionConstructor {
   new (): SpeechRecognitionInstance;
 }
@@ -309,116 +286,151 @@ declare global {
   }
 }
 
-let recognition: SpeechRecognitionInstance | null = null;
-
-/**
- * Create Speech Recognition instance
- */
-function createRecognition(): SpeechRecognitionInstance | null {
-  if (typeof window === 'undefined') return null;
-
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) return null;
-
-  const instance = new SpeechRecognition() as SpeechRecognitionInstance;
-  instance.continuous = true;
-  instance.interimResults = true;
-  instance.lang = 'id-ID';
-
-  return instance;
+export interface ListenCallbacks {
+  /** Teks gabungan final + interim, tampil live di kotak jawaban. */
+  onResult: (transcript: string, isFinal: boolean) => void;
+  onError: (error: VoiceError) => void;
+  onStart?: () => void;
+  onEnd?: () => void;
 }
 
-/**
- * Start listening for speech
- */
-export function startListening(
-  onResult: (transcript: string, isFinal: boolean) => void,
-  onError: (error: VoiceError) => void,
-  onEnd?: () => void
-): void {
-  if (!recognition) {
-    recognition = createRecognition();
-  }
+interface ListenSession {
+  recognition: SpeechRecognitionInstance;
+  wantListening: boolean;
+  finalTranscript: string;
+  restarts: number;
+}
 
-  if (!recognition) {
-    onError({
+let session: ListenSession | null = null;
+
+/**
+ * Minta izin mikrofon eksplisit sekali, agar prompt izin jelas muncul
+ * saat pengguna menekan Mic, bukan gagal diam-diam di recognition.
+ * Track langsung dihentikan, recognition yang merekam sesudahnya.
+ */
+export async function requestMicPermission(): Promise<void> {
+  if (!navigator.mediaDevices?.getUserMedia) return;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  stream.getTracks().forEach((track) => track.stop());
+}
+
+export function startListening(callbacks: ListenCallbacks): void {
+  if (typeof window === 'undefined') return;
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ctor) {
+    callbacks.onError({
       type: 'NOT_SUPPORTED',
-      message: 'Browser Anda tidak mendukung Speech Recognition. Gunakan Chrome atau Edge.',
+      message: 'Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.',
       fallbackAvailable: true,
     });
+    callbacks.onEnd?.();
     return;
   }
 
-  recognition.onresult = (event: SpeechRecognitionEventCustom) => {
-    let finalTranscript = '';
-    let interimTranscript = '';
+  // Instance baru tiap sesi. Instance lama yang dipakai ulang melempar
+  // InvalidStateError di Chrome Android setelah sesi sebelumnya.
+  stopListening();
 
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const result = event.results[i];
-      if (result.isFinal) {
-        finalTranscript += result[0].transcript;
-      } else {
-        interimTranscript += result[0].transcript;
-      }
-    }
+  const recognition = new Ctor();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = 'id-ID';
+  recognition.maxAlternatives = 1;
 
-    if (finalTranscript) {
-      onResult(finalTranscript, true);
-    } else if (interimTranscript) {
-      onResult(interimTranscript, false);
-    }
+  const current: ListenSession = {
+    recognition,
+    wantListening: true,
+    finalTranscript: '',
+    restarts: 0,
+  };
+  session = current;
+
+  recognition.onstart = () => {
+    if (session === current) callbacks.onStart?.();
   };
 
-  recognition.onerror = (event: SpeechRecognitionErrorEventCustom) => {
-    // Ignore "no-speech" error - this is normal when user hasn't spoken yet
-    if (event.error === 'no-speech' || event.error === 'aborted') {
-      return;
+  recognition.onresult = (event) => {
+    if (session !== current) return;
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      if (result.isFinal) current.finalTranscript += result[0].transcript;
+      else interim += result[0].transcript;
     }
-    
-    if (event.error === 'not-allowed') {
-      onError({
-        type: 'PERMISSION_DENIED',
-        message: 'Izin mikrofon ditolak. Aktifkan izin mikrofon di browser Anda.',
-        fallbackAvailable: true,
-      });
-    } else {
-      onError({
-        type: 'RECOGNITION_ERROR',
-        message: `Gagal mengenali suara: ${event.error}`,
-        fallbackAvailable: true,
-      });
-    }
+    const text = (current.finalTranscript + interim).trim();
+    callbacks.onResult(text, interim === '' && current.finalTranscript !== '');
+  };
+
+  recognition.onerror = (event) => {
+    if (session !== current) return;
+    // aborted karena pengguna menekan Berhenti bukan error.
+    if (event.error === 'aborted' && !current.wantListening) return;
+    callbacks.onError({
+      type: event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'PERMISSION_DENIED'
+        : 'RECOGNITION_ERROR',
+      message: micErrorMessage(event.error),
+      fallbackAvailable: true,
+    });
+    if (isFatalMicError(event.error)) current.wantListening = false;
   };
 
   recognition.onend = () => {
-    onEnd?.();
+    if (session !== current) return;
+    // Chrome Android menghentikan recognition sendiri setelah jeda.
+    // Selama pengguna belum menekan Berhenti, mulai lagi agar jawaban
+    // panjang tidak terpotong dan status UI tetap jujur.
+    if (current.wantListening && current.restarts < 20) {
+      current.restarts += 1;
+      setTimeout(() => {
+        if (session !== current || !current.wantListening) return;
+        try {
+          recognition.start();
+        } catch {
+          current.wantListening = false;
+          session = null;
+          callbacks.onEnd?.();
+        }
+      }, 250);
+      return;
+    }
+    session = null;
+    callbacks.onEnd?.();
   };
 
   try {
     recognition.start();
   } catch {
-    onError({
+    session = null;
+    callbacks.onError({
       type: 'RECOGNITION_ERROR',
-      message: 'Gagal memulai pengenalan suara.',
+      message: 'Mikrofon gagal dimulai. Tekan Mic untuk mencoba lagi, atau jawab dengan teks.',
       fallbackAvailable: true,
     });
+    callbacks.onEnd?.();
   }
 }
 
-/**
- * Stop listening for speech
- */
 export function stopListening(): void {
-  if (recognition) {
-    recognition.stop();
+  if (!session) return;
+  const current = session;
+  session = null;
+  current.wantListening = false;
+  try {
+    current.recognition.stop();
+  } catch {
+    // Sudah berhenti, tidak apa-apa.
   }
 }
 
-/**
- * Abort listening (immediately stop without waiting for results)
- */
 export function abortListening(): void {
-  if (recognition) {
-    recognition.abort();
+  if (!session) return;
+  const current = session;
+  session = null;
+  current.wantListening = false;
+  try {
+    current.recognition.abort();
+  } catch {
+    // Sudah berhenti, tidak apa-apa.
   }
 }
