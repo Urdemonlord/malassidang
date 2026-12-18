@@ -664,10 +664,12 @@ export default function SimulationPage() {
                     <p className="text-xs text-muted">
                       {assistantMessages.length > 0
                         ? `Pertanyaan ${assistantMessages.length}`
-                        : 'Menunggu pertanyaan pertama'}
+                        : state.error
+                          ? 'Pertanyaan gagal dimuat'
+                          : 'Menunggu pertanyaan pertama'}
                     </p>
                     <p className="mt-1.5 text-lg font-medium leading-snug">
-                      {currentQuestion || 'Penguji sedang menyiapkan pertanyaan pembuka.'}
+                      {currentQuestion || (state.error ? 'Periksa API key kamu, lalu mulai sesi lagi.' : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
                     </p>
                   </div>
                 </div>
