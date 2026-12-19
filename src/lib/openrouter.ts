@@ -155,8 +155,14 @@ export async function sendMessage(
   systemPrompt: string,
   modelId: string,
   apiKey: string,
-  mode: AIMode = 'meowlabs'
+  mode: AIMode = 'meowlabs',
+  opts: { maxTokens?: number; brief?: boolean } = {}
 ): Promise<string> {
+  // Jawaban penguji pendek: suara lebih cepat mulai, sidang lisan
+  // memang satu pertanyaan sekali bicara.
+  const effectivePrompt = opts.brief
+    ? `${systemPrompt}\n\nBATAS JAWABAN: maksimal 2 kalimat dan 55 kata, SATU pertanyaan saja. Tanpa basa-basi panjang, tanpa mengulang jawaban mahasiswa.`
+    : systemPrompt;
   const controller = new AbortController();
   const timeoutId = setTimeout(
     () => controller.abort(),
@@ -164,13 +170,13 @@ export async function sendMessage(
   );
 
   try {
-    const requestBody = buildOpenRouterRequest(messages, systemPrompt, modelId);
+    const requestBody = buildOpenRouterRequest(messages, effectivePrompt, modelId);
 
     if (mode === 'meowlabs') {
       const response = await fetch(MEOWLABS_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: trimMessagesForFreeMode(requestBody.messages) }),
+        body: JSON.stringify({ messages: trimMessagesForFreeMode(requestBody.messages), maxTokens: opts.maxTokens ?? 260 }),
         signal: controller.signal,
       });
       const data = (await response.json().catch(() => null)) as
@@ -196,7 +202,7 @@ export async function sendMessage(
         'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000',
         'X-Title': process.env.NEXT_PUBLIC_SITE_NAME || 'Platform Sidang AI',
       },
-      body: JSON.stringify(requestBody),
+      body: JSON.stringify({ ...requestBody, max_tokens: opts.maxTokens ?? 260 }),
       signal: controller.signal,
     });
 

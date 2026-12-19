@@ -277,9 +277,11 @@ describe('speakIndonesian utama MP3 server dengan mock Audio', () => {
   it('Dengarkan ulang memakai cache, tidak generate lagi', async () => {
     const callsBefore = (okFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
     const audio = MockAudio.instances[0] ?? null;
+    const playsBefore = (audio?.play as unknown as ReturnType<typeof vi.fn> | undefined)?.mock.calls.length ?? 0;
     const done = speakIndonesian('Pertanyaan dari server?', {}, okFetch);
     // Elemen Audio bersama dipakai ulang antar tes, instance bisa dari tes sebelumnya.
-    await vi.waitFor(() => expect(audio?.onended ?? MockAudio.instances[0]?.onended).toBeTruthy());
+    // Tunggu putaran baru benar-benar mulai, handler lama masih menempel.
+    await vi.waitFor(() => expect((audio?.play as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(playsBefore));
     (audio ?? MockAudio.instances[0]).onended?.();
     await expect(done).resolves.toBe(true);
     expect((okFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);

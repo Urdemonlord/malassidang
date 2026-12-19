@@ -32,6 +32,25 @@ export function splitSentences(text: string, maxLength = 180): string[] {
   return chunks.filter(Boolean);
 }
 
+/**
+ * Potongan TTS untuk generate paralel. Sintesis Edge sebanding
+ * panjang teks, teks utuh 380 karakter terukur 12 detik. Kalimat
+ * pertama diputar begitu siap, sisanya digenerate bersamaan.
+ * Potongan pertama dibuat pendek agar suara cepat mulai.
+ */
+export function splitTtsChunks(text: string): string[] {
+  const sentences = splitSentences(text, 160);
+  if (sentences.length === 0) return [];
+  const first = sentences[0];
+  if (first.length > 70) {
+    const cut = first.indexOf(', ', 20);
+    if (cut > 0 && cut < 70) {
+      return [first.slice(0, cut + 1), first.slice(cut + 2), ...sentences.slice(1)].filter(Boolean);
+    }
+  }
+  return sentences;
+}
+
 /** Pilih voice Indonesia terbaik dari daftar yang sudah termuat. */
 export function pickIndonesianVoice(
   voices: SpeechSynthesisVoice[]
@@ -270,88 +289,78 @@ export async function speakIndonesian(
   const generation = ++audioGeneration;
   stopBrowserSpeech();
 
-  const cacheKey = `${gender}:${clean}`;
-  let cached = audioCache.get(cacheKey);
-  if (!cached) {
-    try {
-      const response = await fetchImpl(TTS_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean.slice(0, 1000), gender }),
-      });
-      if (!response.ok) throw new Error(`tts-${response.status}`);
-      const blob = await response.blob();
-      if (blob.size === 0) throw new Error('tts-empty');
-      cached = {
-        url: URL.createObjectURL(blob),
-        engine: response.headers?.get?.('x-tts-engine') || 'google',
-      };
-      if (audioCache.size >= 30) {
-        const oldest = audioCache.keys().next().value;
-        if (oldest) {
-          URL.revokeObjectURL(audioCache.get(oldest)?.url as string);
-          audioCache.delete(oldest);
-        }
-      }
-      audioCache.set(cacheKey, cached);
-    } catch {
-      if (generation !== audioGeneration) return false;
-      // Server gagal, cadangan suara browser.
-      return speakWithBrowser(clean, callbacks, gender);
-    }
-  }
-  const url = cached.url;
-  const engine = cached.engine;
-  if (generation !== audioGeneration) return false;
-
-  const audio = getSharedAudio();
-  return new Promise<boolean>((resolve) => {
-    let started = false;
-    let settled = false;
-    const settle = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      resolve(ok);
-    };
-    audio.onplaying = () => {
-      if (generation !== audioGeneration || started) return;
-      started = true;
-      callbacks.onStart?.();
-    };
-    audio.onended = () => {
-      if (generation !== audioGeneration) return;
-      callbacks.onEnd?.();
-      settle(started);
-    };
-    audio.onerror = () => {
-      if (generation !== audioGeneration) return;
-      if (!started) {
-        // Gagal putar sebelum mulai, coba suara browser sekali.
-        void speakWithBrowser(clean, callbacks, gender).then(settle);
-        return;
-      }
-      callbacks.onError?.('Suara penguji terputus. Tekan tombol Dengarkan untuk mencoba lagi.');
-      callbacks.onEnd?.();
-      settle(false);
-    };
-    audio.src = url as string;
-    audio.currentTime = 0;
-    // Google hanya punya suara perempuan. Untuk penguji laki-laki
-    // pada fallback itu, pitch pemutaran diturunkan agar terdengar
-    // laki-laki. Edge Ardi sudah laki-laki asli, tidak disentuh.
-    const pitchDown = gender === 'male' && engine !== 'edge';
-    audio.playbackRate = pitchDown ? 0.78 : 1;
-    const pitchAudio = audio as HTMLAudioElement & {
-      preservesPitch?: boolean;
-      webkitPreservesPitch?: boolean;
-    };
-    pitchAudio.preservesPitch = !pitchDown;
-    pitchAudio.webkitPreservesPitch = !pitchDown;
-    void audio.play().catch(() => {
-      if (generation !== audioGeneration || started) return;
-      void speakWithBrowser(clean, callbacks, gender).then(settle);
+  // Generate semua potongan kalimat paralel, putar berurutan.
+  // Suara pertama mulai sesudah potongan pertama siap, bukan
+  // menunggu seluruh pertanyaan selesai disintesis.
+  const chunks = splitTtsChunks(clean.slice(0, 1000));
+  const fetchChunk = async (chunk: string) => {
+    const cacheKey = `${gender}:${chunk}`;
+    const hit = audioCache.get(cacheKey);
+    if (hit) return hit;
+    const response = await fetchImpl(TTS_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: chunk, gender }),
     });
-  });
+    if (!response.ok) throw new Error(`tts-${response.status}`);
+    const blob = await response.blob();
+    if (blob.size === 0) throw new Error('tts-empty');
+    const entry = {
+      url: URL.createObjectURL(blob),
+      engine: response.headers?.get?.('x-tts-engine') || 'google',
+    };
+    if (audioCache.size >= 60) {
+      const oldest = audioCache.keys().next().value;
+      if (oldest) {
+        URL.revokeObjectURL(audioCache.get(oldest)?.url as string);
+        audioCache.delete(oldest);
+      }
+    }
+    audioCache.set(cacheKey, entry);
+    return entry;
+  };
+  const pending = chunks.map((chunk) => fetchChunk(chunk).catch(() => null));
+
+  let started = false;
+  for (let i = 0; i < pending.length; i += 1) {
+    const entry = await pending[i];
+    if (generation !== audioGeneration) return started;
+    if (!entry) {
+      if (!started) return speakWithBrowser(clean, callbacks, gender);
+      continue;
+    }
+    const audio = getSharedAudio();
+    const ok = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const settle = (v: boolean) => { if (!settled) { settled = true; resolve(v); } };
+      audio.onplaying = () => {
+        if (generation !== audioGeneration || started) return;
+        started = true;
+        callbacks.onStart?.();
+      };
+      audio.onended = () => settle(true);
+      audio.onerror = () => settle(false);
+      audio.src = entry.url;
+      audio.currentTime = 0;
+      const pitchDown = gender === 'male' && entry.engine !== 'edge';
+      audio.playbackRate = pitchDown ? 0.78 : 1;
+      const pitchAudio = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
+      pitchAudio.preservesPitch = !pitchDown;
+      pitchAudio.webkitPreservesPitch = !pitchDown;
+      void audio.play().catch(() => settle(false));
+      const guard = setInterval(() => {
+        if (generation !== audioGeneration) { clearInterval(guard); settle(false); }
+        if (settled) clearInterval(guard);
+      }, 200);
+    });
+    if (generation !== audioGeneration) return started;
+    if (!ok && !started) return speakWithBrowser(clean, callbacks, gender);
+  }
+  if (generation === audioGeneration) callbacks.onEnd?.();
+  return started;
 }
 
 function stopBrowserSpeech(): void {

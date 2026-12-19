@@ -720,7 +720,7 @@ export function buildEdgeSsml(text, gender) {
   return (
     "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'>" +
     `<voice name='${edgeVoiceForGender(gender)}'>` +
-    `<prosody pitch='+0Hz' rate='+0%' volume='+0%'>${escapeXml(text)}</prosody>` +
+    `<prosody pitch='+0Hz' rate='+8%' volume='+0%'>${escapeXml(text)}</prosody>` +
     '</voice></speak>'
   );
 }
@@ -991,7 +991,8 @@ function readBody(req, maxBytes = MAX_BODY_BYTES) {
 export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl = synthesizeTts, sttImpl = null }) {
   const limiter = createRateLimiter();
   // Same limit as chat, separate bucket so voice does not eat chat quota.
-  const ttsLimiter = createRateLimiter();
+  // TTS sekarang per potongan kalimat paralel, bucket lebih longgar.
+  const ttsLimiter = createRateLimiter(300);
   const sttLimiter = createRateLimiter();
   const ttsCache = createTtsCache();
   const transcribe = sttImpl ?? ((validated) => transcribeStt(validated, apiKey, fetchImpl));
@@ -1129,7 +1130,7 @@ export function createSidangServer({ apiKey, model, fetchImpl = fetch, ttsImpl =
         body: JSON.stringify({
           model,
           messages: validated.messages,
-          max_tokens: 900,
+          max_tokens: Math.min(900, Math.max(80, Number(body.maxTokens) || 260)),
         }),
         signal: controller.signal,
       });

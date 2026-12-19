@@ -144,7 +144,7 @@ export default function VoxelSession({
 
   return (
     <div
-      className="relative h-[560px] cursor-grab touch-pan-y select-none active:cursor-grabbing sm:h-[640px]"
+      className="relative h-[600px] cursor-grab touch-pan-y select-none active:cursor-grabbing sm:h-[640px]"
       data-voxel-session={active ? 'active' : 'loading'}
       data-look-view={view}
       onPointerDown={(event) => {
