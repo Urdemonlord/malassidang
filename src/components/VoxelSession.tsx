@@ -119,7 +119,9 @@ export default function VoxelSession({
     return (
       <div className="relative">
         {fallback}
-        <div className="absolute inset-x-0 bottom-[96px] z-20 flex justify-center px-3">
+        {/* Mobile: kontrol di bawah panggung, tidak menutup apa pun.
+            Desktop: di atas area laptop seperti sebelumnya. */}
+        <div className="relative z-20 flex justify-center px-3 pb-3 [&_.laptop-slide]:hidden sm:absolute sm:inset-x-0 sm:bottom-[96px] sm:pb-0">
           {controls}
         </div>
       </div>
@@ -143,6 +145,7 @@ export default function VoxelSession({
   );
 
   return (
+    <div className="relative">
     <div
       className="relative h-[600px] cursor-grab touch-pan-y select-none active:cursor-grabbing sm:h-[640px]"
       data-voxel-session={active ? 'active' : 'loading'}
@@ -182,10 +185,13 @@ export default function VoxelSession({
           </p>
         </div>
       )}
-      {/* Kontrol laptop HTML di atas area laptop 3D latar depan */}
-      <div className="absolute inset-x-0 bottom-[88px] z-20 flex justify-center px-3 [&_.laptop-slide]:hidden">
-        {controls}
-      </div>
+    </div>
+    {/* Kontrol geser slide. Mobile: di bawah panggung voxel, di atas
+        bottom sheet pertanyaan, tidak menutup laptop 3D, wajah
+        penguji, atau layar PPT. Desktop: di atas area laptop 3D. */}
+    <div className="relative z-20 flex justify-center bg-[#101216] px-3 pb-3 pt-1 [&_.laptop-slide]:hidden sm:absolute sm:inset-x-0 sm:bottom-[88px] sm:bg-transparent sm:pb-0 sm:pt-0">
+      {controls}
+    </div>
     </div>
   );
 }

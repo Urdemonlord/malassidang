@@ -20,6 +20,7 @@ import { activeStageIndex, buildSlides, parseSessionMode, SESSION_MODE_KEY } fro
 import type { PresentationSlide, SessionMode } from '@/lib/slides';
 import { parsePptx, pptContextText } from '@/lib/pptx';
 import VoxelSession from '@/components/VoxelSession';
+import SlideCanvas from '@/components/SlideCanvas';
 import { buildPresentationSummary, recordExplanation, unexplainedSlideIndexes } from '@/lib/presentation';
 import type { SlideExplanation } from '@/lib/presentation';
 
@@ -885,7 +886,7 @@ export default function SimulationPage() {
                         {pptFileName}
                       </p>
                       <p className="mt-1 text-xs text-secondary">
-                        {pptSlides.length} slide terbaca. Slide ini yang tampil di layar proyektor ruang kelas dan jadi bahan pertanyaan penguji.
+                        {pptSlides.length} slide terbaca. Slide tampil di proyektor mendekati aslinya, latar, posisi, warna, dan gambar ikut. Font khusus dan animasi bisa berbeda. Slide ini juga jadi bahan pertanyaan penguji.
                       </p>
                       <button
                         type="button"
@@ -1002,8 +1003,20 @@ export default function SimulationPage() {
     const laptopControls = (
       <div className="flex w-full justify-center sm:justify-end sm:pr-4">
         <div className="w-full max-w-md">
-          <div className="rounded-t-[10px] border-4 border-b-0 border-[#22262E] bg-[#11141A] p-2 shadow-[0_18px_40px_rgba(0,0,0,0.55)]">
+          <div className="rounded-[10px] border border-white/15 bg-[#17191F] p-2 sm:rounded-b-none sm:border-4 sm:border-b-0 sm:border-[#22262E] sm:bg-[#11141A] sm:shadow-[0_18px_40px_rgba(0,0,0,0.55)]">
             <div className="bg-[#FFFDF4] px-3 py-2 text-left">
+              {/* Info slide mobile: laptop-slide disembunyikan di panggung
+                  voxel, baris ini menjaga nomor dan progres terbaca. */}
+              <p className="flex items-center justify-between gap-2 text-[11px] font-medium text-secondary sm:hidden">
+                <span className="truncate">
+                  {phase === 'presentasi' && currentSlide ? currentSlide.title : 'Sesi tanya jawab'}
+                </span>
+                {phase === 'presentasi' && slides.length > 0 && (
+                  <span className="shrink-0 tabular-nums">
+                    Dijelaskan {slides.length - unexplainedSlideIndexes(slides.length, explanations).length} dari {slides.length}
+                  </span>
+                )}
+              </p>
               <div key={`laptop-${phase}-${slideIndex}`} className="laptop-slide slide-swap">
                 <p className="truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-secondary">
                   {phase === 'presentasi' && currentSlide ? `Laptop kamu, slide ${slideIndex + 1} dari ${slides.length}` : 'Laptop kamu'}
@@ -1061,9 +1074,10 @@ export default function SimulationPage() {
               )}
             </div>
           </div>
-          {/* Basis laptop dan meja mahasiswa */}
-          <div className="mx-auto h-2.5 w-[108%] max-w-none -translate-x-[4%] rounded-b-md bg-[#22262E]" aria-hidden="true" />
-          <div className="mx-auto mt-1 h-2 w-3/4 bg-[#3E2C20]" aria-hidden="true" />
+          {/* Basis laptop dan meja mahasiswa, desktop saja. Di mobile
+              kontrol adalah panel di bawah panggung, bukan laptop HTML. */}
+          <div className="mx-auto hidden h-2.5 w-[108%] max-w-none -translate-x-[4%] rounded-b-md bg-[#22262E] sm:block" aria-hidden="true" />
+          <div className="mx-auto mt-1 hidden h-2 w-3/4 bg-[#3E2C20] sm:block" aria-hidden="true" />
         </div>
       </div>
     );
@@ -1138,12 +1152,15 @@ export default function SimulationPage() {
                       label: phase === 'presentasi' && currentSlide ? `Slide ${slideIndex + 1} dari ${slides.length}` : 'Ruang Sidang',
                       title: phase === 'presentasi' && currentSlide ? currentSlide.title : thesisTitle,
                       bullets: phase === 'presentasi' && currentSlide ? currentSlide.bullets.slice(0, 4) : ['Sesi tanya jawab. Jawab pertanyaan penguji dengan mic atau teks.'],
+                      // Slide PPT digambar mendekati aslinya di proyektor
+                      // dan laptop 3D, bukan format poin Gladi.
+                      render: phase === 'presentasi' ? currentSlide?.render : undefined,
                     }}
                     speaking={isSpeaking}
                     listening={isListening}
                     controls={laptopControls}
                     fallback={(
-                  <div className="relative flex flex-1 flex-col px-3 pb-[430px] pt-1 sm:px-6 sm:pb-[340px]">
+                  <div className="relative flex flex-1 flex-col px-3 pb-4 pt-1 sm:px-6 sm:pb-[340px]">
                     {/* Dinding kelas hijau papan tulis, lantai kayu */}
                     <div className="pointer-events-none absolute inset-x-0 top-0 h-[74%] bg-[#173F33]" aria-hidden="true" />
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[26%] bg-[#4A3524]" aria-hidden="true" />
@@ -1168,6 +1185,18 @@ export default function SimulationPage() {
                       <div className="mx-auto h-2 w-40 bg-[#0E2A21]" aria-hidden="true" />
                       <div className="relative border-x-4 border-b-4 border-[#0E2A21] bg-[#FFFDF4] px-4 py-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.45)] sm:px-6 sm:py-4">
                         <div className="projector-glow pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,244,200,0.35),transparent_70%)]" aria-hidden="true" />
+                        {phase === 'presentasi' && currentSlide?.render ? (
+                          // Slide PPT asli, bukan format poin Gladi.
+                          <div key={`${phase}-${slideIndex}`} className="slide-swap relative">
+                            <SlideCanvas
+                              label={`Slide ${slideIndex + 1} dari ${slides.length}`}
+                              title={currentSlide.title}
+                              bullets={currentSlide.bullets}
+                              render={currentSlide.render}
+                              className="block w-full"
+                            />
+                          </div>
+                        ) : (
                         <div key={`${phase}-${slideIndex}`} className="slide-swap relative">
                           <p className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary">
                             <span>{phase === 'presentasi' && currentSlide ? `Slide ${slideIndex + 1} dari ${slides.length}` : 'Ruang Sidang'}</span>
@@ -1194,6 +1223,7 @@ export default function SimulationPage() {
                             <p className="mt-2 text-xs text-secondary sm:text-sm">Sesi tanya jawab. Jawab pertanyaan penguji dengan mic atau teks.</p>
                           )}
                         </div>
+                        )}
                       </div>
                       {/* Berkas cahaya proyektor */}
                       <div className="pointer-events-none mx-auto h-6 w-3/4 bg-[linear-gradient(to_bottom,rgba(255,244,200,0.18),transparent)] [clip-path:polygon(18%_0,82%_0,100%_100%,0_100%)]" aria-hidden="true" />
