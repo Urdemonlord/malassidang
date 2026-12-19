@@ -1,7 +1,7 @@
 # APP-MAP: Gladi (gladi.meowlabs.id)
 
 Tanggal: 19 Desember 2026
-Sumber: repo publik `Urdemonlord/malassidang`, branch main `f8f6eff`. Struktur diverifikasi dari daftar file GitHub pada tanggal di atas. Belum ada checkout lokal. Peta ini siap ditaruh di root repo sebagai `APP-MAP.md`.
+Sumber: repo publik `Urdemonlord/malassidang`, branch main `f8f6eff`. Struktur diverifikasi dari daftar file GitHub pada tanggal di atas.
 
 | Layar/Route | Seksi utama | File pemilik |
 | --- | --- | --- |
