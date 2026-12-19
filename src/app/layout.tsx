@@ -17,14 +17,14 @@ const geistMono = localFont({
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#F8F8F6',
+  themeColor: '#F7F2E4',
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://sidangah.meowlabs.id'),
+  metadataBase: new URL('https://gladi.meowlabs.id'),
   title: {
-    default: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
-    template: '%s | SidangAI',
+    default: 'Gladi - Latihan Sidang Skripsi dengan AI Penguji',
+    template: '%s | Gladi',
   },
   description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis tanpa API key lewat mesin Meow Labs, atau pakai API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   keywords: [
@@ -58,14 +58,14 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'id_ID',
-    url: 'https://sidangah.meowlabs.id',
-    siteName: 'SidangAI',
-    title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
+    url: 'https://gladi.meowlabs.id',
+    siteName: 'Gladi',
+    title: 'Gladi - Latihan Sidang Skripsi dengan AI Penguji',
     description: 'Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji. Gratis tanpa API key lewat mesin Meow Labs, atau pakai API key OpenRouter kamu sendiri. Tanpa akun, data tersimpan lokal di browser.',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'SidangAI - Latihan Sidang Skripsi dengan AI Penguji',
+    title: 'Gladi - Latihan Sidang Skripsi dengan AI Penguji',
     description: 'Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis tanpa API key, atau pakai API key OpenRouter kamu sendiri.',
     creator: '@meowlabsid',
   },
@@ -77,7 +77,7 @@ export const metadata: Metadata = {
   },
   manifest: '/manifest.json',
   alternates: {
-    canonical: 'https://sidangah.meowlabs.id',
+    canonical: 'https://gladi.meowlabs.id',
   },
   category: 'education',
 };

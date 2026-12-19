@@ -15,13 +15,13 @@ export default function PrivacyPage() {
 
       <main className="max-w-4xl mx-auto px-4 py-12">
         <div className="bg-surface rounded-[10px] border border-line shadow-subtle p-8">
-          <h1 className="text-3xl font-bold text-ink mb-6">Kebijakan Privasi SidangAI</h1>
+          <h1 className="text-3xl font-bold text-ink mb-6">Kebijakan Privasi Gladi</h1>
           <p className="text-secondary mb-8">Terakhir diperbarui: Desember 2026</p>
 
           <div className="space-y-8 text-secondary">
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">1. Informasi yang Kami Kumpulkan</h2>
-              <p className="mb-3">SidangAI mengumpulkan informasi minimal untuk memberikan layanan terbaik:</p>
+              <p className="mb-3">Gladi mengumpulkan informasi minimal untuk memberikan layanan terbaik:</p>
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li>Data sesi latihan (disimpan lokal di browser Anda)</li>
                 <li>Preferensi pengaturan aplikasi</li>
@@ -51,7 +51,7 @@ export default function PrivacyPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">4. Layanan Pihak Ketiga</h2>
-              <p className="mb-3">SidangAI menggunakan layanan pihak ketiga:</p>
+              <p className="mb-3">Gladi menggunakan layanan pihak ketiga:</p>
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li><strong className="text-ink">OpenRouter:</strong> Untuk akses ke model AI. Data percakapan dikirim ke OpenRouter sesuai kebijakan privasi mereka.</li>
                 <li><strong className="text-ink">Suara penguji:</strong> Teks pertanyaan penguji dikirim ke server Meow Labs untuk dibuatkan suara, termasuk di mode API key sendiri. Teks itu diteruskan ke layanan text-to-speech untuk disintesis dan tidak disimpan di server kami.</li>

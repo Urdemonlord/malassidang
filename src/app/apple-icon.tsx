@@ -15,14 +15,14 @@ export default function AppleIcon() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: '#111111',
+          background: '#1E5B4A',
           color: '#FFFFFF',
           fontSize: 64,
           fontWeight: 800,
           fontFamily: 'sans-serif',
         }}
       >
-        S<span style={{ color: '#1769FF' }}>AI</span>
+        G<span style={{ color: '#F7F2E4' }}>.</span>
       </div>
     ),
     size

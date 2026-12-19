@@ -1,11 +1,11 @@
 {
-  "name": "SidangAI - Latihan Sidang Skripsi",
-  "short_name": "SidangAI",
+  "name": "Gladi - Latihan Sidang Skripsi",
+  "short_name": "Gladi",
   "description": "Latihan sidang skripsi dengan AI sebagai dosen penguji. Gratis dengan API key OpenRouter kamu sendiri.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8F8F6",
-  "theme_color": "#F8F8F6",
+  "background_color": "#F7F2E4",
+  "theme_color": "#F7F2E4",
   "orientation": "portrait-primary",
   "icons": [
     {

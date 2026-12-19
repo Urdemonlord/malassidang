@@ -76,7 +76,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
   };
 
   const severityColors = {
-    info: 'bg-[#F2F7FF] border-primary/30 text-blue-300',
+    info: 'bg-[#EAF2EC] border-primary/30 text-blue-300',
     warning: 'bg-[#FFFBF0] border-warning/40 text-amber-300',
     error: 'bg-red-500/10 border-danger/40 text-danger',
   };

@@ -15,18 +15,18 @@ export default function TermsPage() {
 
       <main className="max-w-4xl mx-auto px-4 py-12">
         <div className="bg-surface rounded-[10px] border border-line shadow-subtle p-8">
-          <h1 className="text-3xl font-bold text-ink mb-6">Syarat dan Ketentuan Penggunaan SidangAI</h1>
+          <h1 className="text-3xl font-bold text-ink mb-6">Syarat dan Ketentuan Penggunaan Gladi</h1>
           <p className="text-secondary mb-8">Terakhir diperbarui: Desember 2026</p>
 
           <div className="space-y-8 text-secondary">
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">1. Penerimaan Syarat</h2>
-              <p>Dengan mengakses dan menggunakan SidangAI, Anda menyetujui untuk terikat dengan syarat dan ketentuan ini. Jika Anda tidak setuju dengan bagian mana pun dari syarat ini, Anda tidak diperkenankan menggunakan layanan kami.</p>
+              <p>Dengan mengakses dan menggunakan Gladi, Anda menyetujui untuk terikat dengan syarat dan ketentuan ini. Jika Anda tidak setuju dengan bagian mana pun dari syarat ini, Anda tidak diperkenankan menggunakan layanan kami.</p>
             </section>
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">2. Deskripsi Layanan</h2>
-              <p className="mb-3">SidangAI adalah platform latihan sidang skripsi/tesis berbasis AI yang menyediakan:</p>
+              <p className="mb-3">Gladi adalah platform latihan sidang skripsi/tesis berbasis AI yang menyediakan:</p>
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li>Simulasi sidang dengan AI sebagai dosen penguji</li>
                 <li>Review dokumen skripsi/tesis</li>
@@ -37,7 +37,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">3. Persyaratan Penggunaan</h2>
-              <p>Untuk menggunakan SidangAI, Anda harus:</p>
+              <p>Untuk menggunakan Gladi, Anda harus:</p>
               <ul className="list-disc list-inside space-y-2 ml-4 mt-3">
                 <li>Mode gratis tanpa API key dibatasi pemakaian per jam. API key OpenRouter hanya perlu untuk mode key sendiri</li>
                 <li>Menggunakan browser modern yang mendukung Web Speech API</li>
@@ -47,7 +47,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">4. Penggunaan yang Dilarang</h2>
-              <p>Anda dilarang menggunakan SidangAI untuk:</p>
+              <p>Anda dilarang menggunakan Gladi untuk:</p>
               <ul className="list-disc list-inside space-y-2 ml-4 mt-3">
                 <li>Kegiatan ilegal atau melanggar hukum</li>
                 <li>Menyebarkan konten berbahaya, menyinggung, atau tidak pantas</li>
@@ -59,7 +59,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">5. Batasan Tanggung Jawab</h2>
-              <p className="mb-3">SidangAI disediakan &quot;sebagaimana adanya&quot; tanpa jaminan apapun:</p>
+              <p className="mb-3">Gladi disediakan &quot;sebagaimana adanya&quot; tanpa jaminan apapun:</p>
               <ul className="list-disc list-inside space-y-2 ml-4">
                 <li>Kami tidak menjamin hasil sidang yang sebenarnya akan sama dengan simulasi</li>
                 <li>Kami tidak bertanggung jawab atas keputusan yang diambil berdasarkan latihan di platform ini</li>
@@ -70,7 +70,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">6. Hak Kekayaan Intelektual</h2>
-              <p>Semua konten, desain, dan kode SidangAI adalah milik Meowlabs.id. Anda tidak diperkenankan menyalin, memodifikasi, atau mendistribusikan tanpa izin tertulis.</p>
+              <p>Semua konten, desain, dan kode Gladi adalah milik Meowlabs.id. Anda tidak diperkenankan menyalin, memodifikasi, atau mendistribusikan tanpa izin tertulis.</p>
             </section>
 
             <section>
@@ -80,7 +80,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="text-xl font-semibold text-ink mb-3">8. Layanan Pihak Ketiga</h2>
-              <p>SidangAI menggunakan layanan pihak ketiga seperti OpenRouter. Penggunaan layanan tersebut tunduk pada syarat dan ketentuan masing-masing penyedia layanan.</p>
+              <p>Gladi menggunakan layanan pihak ketiga seperti OpenRouter. Penggunaan layanan tersebut tunduk pada syarat dan ketentuan masing-masing penyedia layanan.</p>
             </section>
 
             <section>
