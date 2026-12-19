@@ -204,9 +204,8 @@ export function Icon({ name, className = 'h-5 w-5' }: { name: IconName; classNam
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex items-center gap-3">
-      <span className="text-[22px] font-bold tracking-tight text-ink">
-        Gladi<span className="text-danger">.</span>
-      </span>
+      {/* eslint-disable-next-line @next/next/no-img-element -- SVG statis lokal */}
+      <img src="/logo/gladi-a-lockup.svg" alt="Gladi" width={117} height={40} className="h-8 w-auto sm:h-10" />
       {!compact && (
         <span className="hidden border-l border-line pl-3 text-[11px] leading-tight text-secondary sm:block">
           Latihan hari ini,
