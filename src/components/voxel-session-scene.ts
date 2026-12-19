@@ -4,10 +4,15 @@
 // mahasiswa menghadap tiga penguji, proyektor menampilkan slide aktif,
 // laptop mahasiswa di latar depan. Animasi idle hidup dari jam internal.
 
+import type { SlideRender } from '../lib/slides';
+import { drawPresentationSlide } from '../lib/slide-render';
+
 export interface VoxelSessionSlide {
   label: string;
   title: string;
   bullets: string[];
+  /** Render setia-asli dari PPTX, bila slide berasal dari PPT user. */
+  render?: SlideRender;
 }
 
 export interface VoxelSessionExaminer {
@@ -234,47 +239,16 @@ export function createVoxelSessionScene(
   slideTex.colorSpace = THREE.SRGBColorSpace;
   slideTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-  function wrapText(g, text, x, y, maxW, lineH, maxLines) {
-    const words = String(text || '').split(/\s+/).filter(Boolean);
-    let line = '', lines = 0;
-    for (const word of words) {
-      const test = line ? line + ' ' + word : word;
-      if (g.measureText(test).width > maxW && line) {
-        g.fillText(line, x, y); y += lineH; lines++;
-        if (lines >= maxLines) return y;
-        line = word;
-      } else line = test;
-    }
-    if (line && lines < maxLines) { g.fillText(line, x, y); y += lineH; }
-    return y;
-  }
-
+  let currentSlide = null;
   function drawSlide(slide) {
+    currentSlide = slide;
     const g = slideCanvas.getContext('2d');
-    const w = slideCanvas.width, h = slideCanvas.height;
-    g.fillStyle = '#fffdf4'; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#1e5b4a'; g.fillRect(0, 0, w, 26);
-    g.fillStyle = '#c0392b'; g.fillRect(0, 26, w, 8);
-    g.textAlign = 'left';
-    g.fillStyle = '#6b6250';
-    g.font = '600 34px Arial, sans-serif';
-    g.fillText(String(slide.label || '').toUpperCase(), 72, 108);
-    g.fillStyle = '#1a1a18';
-    g.font = '700 76px Arial, sans-serif';
-    let y = wrapText(g, slide.title || 'Sidang Skripsi', 72, 196, w - 144, 88, 2);
-    y += 26;
-    g.font = '44px Arial, sans-serif';
-    g.fillStyle = '#3d3a33';
-    (slide.bullets || []).slice(0, 4).forEach((bullet) => {
-      if (y > h - 70) return;
-      g.fillStyle = '#c0392b';
-      g.fillRect(72, y - 26, 20, 20);
-      g.fillStyle = '#3d3a33';
-      y = wrapText(g, bullet, 124, y, w - 196, 56, 2) + 18;
+    drawPresentationSlide(g, slideCanvas.width, slideCanvas.height, slide, () => {
+      // Gambar tertanam selesai dimuat. Gambar ulang hanya bila
+      // slide ini masih aktif. Gambar ulang tidak memicu callback
+      // lagi karena gambar sudah ada di cache renderer.
+      if (currentSlide === slide) drawSlide(slide);
     });
-    g.fillStyle = '#1e5b4a';
-    g.font = '700 36px Arial, sans-serif';
-    g.fillText('Gladi.', 72, h - 44);
     // Dispose memaksa upload ulang tekstur canvas di semua driver.
     slideTex.dispose();
     slideTex.needsUpdate = true;

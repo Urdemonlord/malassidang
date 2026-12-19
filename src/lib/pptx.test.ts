@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'zlib';
-import { decodeXmlText, orderedSlideNames, parsePptx, pptContextText, slideParagraphs } from './pptx';
+import { decodeXmlText, orderedSlideNames, parsePptx, parseSlideRender, parseThemeColors, pptContextText, slideParagraphs } from './pptx';
 
 /** Zip minimal untuk tes, entri terdeflate seperti PPTX asli. */
-function buildZip(files: { name: string; content: string }[]): ArrayBuffer {
+function buildZip(files: { name: string; content: string | Uint8Array }[]): ArrayBuffer {
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
   for (const file of files) {
     const name = encoder.encode(file.name);
-    const raw = encoder.encode(file.content);
+    const raw = typeof file.content === 'string' ? encoder.encode(file.content) : file.content;
     const compressed = new Uint8Array(deflateRawSync(raw));
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
@@ -125,5 +125,226 @@ describe('pptContextText', () => {
     expect(text).toContain('- Waterfall');
     expect(pptContextText(slides, 30)).toContain('Slide 1');
     expect(pptContextText(slides, 30)).not.toContain('Slide 2');
+  });
+});
+
+const THEME_XML = `<?xml version="1.0"?>
+<a:theme xmlns:a="urn:a"><a:themeElements>
+<a:clrScheme name="Office">
+<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>
+<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="44546A"/></a:dk2>
+<a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+<a:accent1><a:srgbClr val="4472C4"/></a:accent1>
+<a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
+<a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>
+<a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+<a:hlink><a:srgbClr val="0563C1"/></a:hlink>
+<a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+</a:clrScheme>
+<a:fontScheme><a:majorFont><a:latin typeface="Georgia"/></a:majorFont>
+<a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme>
+</a:themeElements></a:theme>`;
+
+function renderSlideXml(inner: string, background = ''): string {
+  return `<?xml version="1.0"?>
+<p:sld xmlns:a="urn:a" xmlns:p="urn:p" xmlns:r="urn:r"><p:cSld>${background}<p:spTree>${inner}</p:spTree></p:cSld></p:sld>`;
+}
+
+describe('parseSlideRender', () => {
+  it('membaca latar, bentuk berwarna pada posisinya, dan gaya run', () => {
+    const xml = renderSlideXml(
+      `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Kotak"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+       <p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="3657600" cy="914400"/></a:xfrm>
+       <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
+       <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+       <a:ln w="25400"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln></p:spPr>
+       <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/>
+       <a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="id-ID" sz="3200" b="1" i="1" u="sng">
+       <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Georgia"/></a:rPr>
+       <a:t>Judul Asli</a:t></a:r></a:p>
+       <a:p><a:pPr lvl="1"><a:buChar char="•"/></a:pPr>
+       <a:r><a:rPr sz="1800"/><a:t>Poin turunan</a:t></a:r></a:p>
+       </p:txBody></p:sp>`,
+      '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="0F2A1D"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>'
+    );
+    const render = parseSlideRender(xml, { themeXml: THEME_XML });
+    expect(render.widthEmu).toBe(12192000);
+    expect(render.heightEmu).toBe(6858000);
+    expect(render.background).toBe('#0F2A1D');
+    expect(render.shapes).toHaveLength(1);
+    const shape = render.shapes[0];
+    expect(shape).toMatchObject({
+      kind: 'shape',
+      geom: 'roundRect',
+      x: 914400,
+      y: 457200,
+      w: 3657600,
+      h: 914400,
+      fill: '#4472C4',
+      line: '#112233',
+      lineWidthPt: 2,
+      anchor: 'ctr',
+    });
+    expect(shape.paragraphs?.[0].align).toBe('ctr');
+    expect(shape.paragraphs?.[0].runs[0]).toMatchObject({
+      text: 'Judul Asli',
+      sizePt: 32,
+      bold: true,
+      italic: true,
+      underline: true,
+      color: '#FF0000',
+      font: 'Georgia',
+    });
+    expect(shape.paragraphs?.[1].bullet).toBe(true);
+    expect(shape.paragraphs?.[1].level).toBe(1);
+  });
+
+  it('memetakan warna tema dan penyesuaian tint dan shade', () => {
+    expect(parseThemeColors(THEME_XML).accent1).toBe('#4472C4');
+    const shapeWithFill = (fill: string) =>
+      `<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100000" cy="100000"/></a:xfrm>${fill}</p:spPr></p:sp>`;
+    const render = parseSlideRender(
+      renderSlideXml(
+        shapeWithFill('<a:solidFill><a:schemeClr val="accent1"><a:tint val="50000"/></a:schemeClr></a:solidFill>') +
+          shapeWithFill('<a:solidFill><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:solidFill>') +
+          shapeWithFill('<a:solidFill><a:schemeClr val="bg1"/></a:solidFill>')
+      ),
+      { themeXml: THEME_XML }
+    );
+    expect(render.shapes.map((s) => s.fill)).toEqual(['#A2B9E2', '#223962', '#FFFFFF']);
+  });
+
+  it('memetakan bentuk anak grup lewat chOff dan chExt', () => {
+    const xml = renderSlideXml(
+      `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="2" name="Grup"/></p:nvGrpSpPr>
+       <p:grpSpPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/>
+       <a:chOff x="0" y="0"/><a:chExt cx="4000000" cy="2000000"/></a:xfrm></p:grpSpPr>
+       <p:sp><p:spPr><a:xfrm><a:off x="2000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/></a:xfrm>
+       <a:solidFill><a:srgbClr val="00AA00"/></a:solidFill></p:spPr></p:sp></p:grpSp>`
+    );
+    const render = parseSlideRender(xml, { themeXml: THEME_XML });
+    expect(render.shapes).toHaveLength(1);
+    expect(render.shapes[0]).toMatchObject({ x: 2000000, y: 1500000, w: 1000000, h: 500000, fill: '#00AA00' });
+  });
+
+  it('menyelesaikan gambar tertanam jadi data URL', () => {
+    const xml = renderSlideXml(
+      `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Foto"/></p:nvPicPr>
+       <p:blipFill><a:blip r:embed="rId5"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+       <p:spPr><a:xfrm rot="5400000"><a:off x="100" y="200"/><a:ext cx="300000" cy="200000"/></a:xfrm></p:spPr></p:pic>`
+    );
+    const render = parseSlideRender(xml, {
+      resolveImage: (relId, source) =>
+        relId === 'rId5' && source === 'slide' ? 'data:image/png;base64,AAAA' : undefined,
+    });
+    expect(render.shapes[0]).toMatchObject({
+      kind: 'picture',
+      x: 100,
+      y: 200,
+      w: 300000,
+      h: 200000,
+      rotation: 90,
+      imageDataUrl: 'data:image/png;base64,AAAA',
+    });
+  });
+
+  it('membaca tabel sederhana jadi sel-sel bentuk', () => {
+    const cell = (text: string) =>
+      `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
+    const xml = renderSlideXml(
+      `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Tabel"/></p:nvGraphicFramePr>
+       <p:xfrm><a:off x="0" y="0"/><a:ext cx="2000000" cy="500000"/></p:xfrm>
+       <a:graphic><a:graphicData uri="urn:table"><a:tbl>
+       <a:tblPr firstRow="1"/><a:tblGrid><a:gridCol w="1000000"/><a:gridCol w="1000000"/></a:tblGrid>
+       <a:tr h="500000">${cell('Nama')}${cell('Nilai')}</a:tr>
+       </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    );
+    const render = parseSlideRender(xml, { themeXml: THEME_XML });
+    expect(render.shapes).toHaveLength(2);
+    expect(render.shapes[0].fill).toBe('#4472C4');
+    expect(render.shapes[0].paragraphs?.[0].runs[0]).toMatchObject({ text: 'Nama', bold: true, color: '#FFFFFF' });
+    expect(render.shapes[1].x).toBe(1000000);
+  });
+});
+
+describe('parsePptx render setia-asli', () => {
+  it('mengambil ukuran, latar layout, placeholder, bentuk master, dan media', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const buffer = buildZip([
+      {
+        name: 'ppt/presentation.xml',
+        content:
+          '<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+      },
+      {
+        name: 'ppt/_rels/presentation.xml.rels',
+        content: '<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>',
+      },
+      { name: 'ppt/theme/theme1.xml', content: THEME_XML },
+      {
+        name: 'ppt/slides/slide1.xml',
+        content: renderSlideXml(
+          `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Judul"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+           <p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Judul dari Placeholder</a:t></a:r></a:p></p:txBody></p:sp>
+           <p:pic><p:nvPicPr><p:cNvPr id="3" name="Foto"/></p:nvPicPr>
+           <p:blipFill><a:blip r:embed="rId2"/></p:blipFill>
+           <p:spPr><a:xfrm><a:off x="6000000" y="3000000"/><a:ext cx="2000000" cy="1500000"/></a:xfrm></p:spPr></p:pic>`
+        ),
+      },
+      {
+        name: 'ppt/slides/_rels/slide1.xml.rels',
+        content:
+          '<Relationships>' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>' +
+          '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>' +
+          '</Relationships>',
+      },
+      { name: 'ppt/media/image1.png', content: png },
+      {
+        name: 'ppt/slideLayouts/slideLayout1.xml',
+        content:
+          `<?xml version="1.0"?><p:sldLayout xmlns:a="urn:a" xmlns:p="urn:p"><p:cSld>` +
+          '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="0F2A1D"/></a:solidFill></p:bgPr></p:bg>' +
+          '<p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Judul"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>' +
+          '<p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>' +
+          '<p:txBody><a:bodyPr/><a:p><a:r><a:t>Klik untuk judul</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>' +
+          '</p:cSld></p:sldLayout>',
+      },
+      {
+        name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+        content:
+          '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
+      },
+      {
+        name: 'ppt/slideMasters/slideMaster1.xml',
+        content:
+          `<?xml version="1.0"?><p:sldMaster xmlns:a="urn:a" xmlns:p="urn:p"><p:cSld><p:spTree>` +
+          '<p:sp><p:spPr><a:xfrm><a:off x="0" y="4800000"/><a:ext cx="9144000" cy="343500"/></a:xfrm>' +
+          '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill></p:spPr></p:sp>' +
+          '</p:spTree></p:cSld><p:txStyles><p:titleStyle><p:lvl1pPr><a:defRPr sz="4400">' +
+          '<a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:defRPr></p:lvl1pPr></p:titleStyle></p:txStyles></p:sldMaster>',
+      },
+    ]);
+    const slides = await parsePptx(buffer);
+    expect(slides).toHaveLength(1);
+    expect(slides[0].title).toBe('Judul dari Placeholder');
+    const render = slides[0].render;
+    expect(render?.widthEmu).toBe(9144000);
+    expect(render?.heightEmu).toBe(5143500);
+    expect(render?.background).toBe('#0F2A1D');
+    // Bentuk desain master di bawah, lalu judul, lalu gambar.
+    expect(render?.shapes.map((s) => s.kind)).toEqual(['shape', 'shape', 'picture']);
+    expect(render?.shapes[0].fill).toBe('#ED7D31');
+    expect(render?.shapes[1]).toMatchObject({ x: 457200, y: 274638, w: 8229600, h: 1143000 });
+    expect(render?.shapes[1].paragraphs?.[0].runs[0]).toMatchObject({
+      text: 'Judul dari Placeholder',
+      sizePt: 44,
+      color: '#FFFFFF',
+      font: 'Georgia',
+    });
+    expect(render?.shapes[2].imageDataUrl).toMatch(/^data:image\/png;base64,/);
   });
 });

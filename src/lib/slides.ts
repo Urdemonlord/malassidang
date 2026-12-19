@@ -15,12 +15,59 @@ export function parseSessionMode(value: string | null): SessionMode {
   return value === 'langsung' ? 'langsung' : 'presentasi';
 }
 
+export interface SlideRenderRun {
+  text: string;
+  sizePt?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  font?: string;
+}
+
+export interface SlideRenderParagraph {
+  runs: SlideRenderRun[];
+  align?: 'l' | 'ctr' | 'r' | 'just';
+  level?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  lineSpacing?: number;
+  bullet?: boolean;
+}
+
+export interface SlideRenderShape {
+  kind: 'shape' | 'picture';
+  geom?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation?: number;
+  fill?: string;
+  line?: string;
+  lineWidthPt?: number;
+  anchor?: 't' | 'ctr' | 'b';
+  paragraphs?: SlideRenderParagraph[];
+  imageDataUrl?: string;
+}
+
+/** Tampilan slide asli dari PPTX. Koordinat x/y/w/h dalam EMU asli slide. */
+export interface SlideRender {
+  widthEmu: number;
+  heightEmu: number;
+  background?: string;
+  backgroundImageDataUrl?: string;
+  shapes: SlideRenderShape[];
+}
+
 export interface PresentationSlide {
   id: string;
   title: string;
   bullets: string[];
   /** Asal isi slide, ditampilkan jujur ke mahasiswa. */
   source: 'dokumen' | 'abstrak' | 'ppt';
+  /** Render setia-asli, hanya ada untuk slide dari PPTX. */
+  render?: SlideRender;
 }
 
 export interface SlideInput {
