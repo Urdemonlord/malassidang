@@ -119,9 +119,11 @@ export default function VoxelSession({
     return (
       <div className="relative">
         {fallback}
-        {/* Mobile: kontrol di bawah panggung, tidak menutup apa pun.
-            Desktop: di atas area laptop seperti sebelumnya. */}
-        <div className="relative z-20 flex justify-center px-3 pb-3 [&_.laptop-slide]:hidden sm:absolute sm:inset-x-0 sm:bottom-[96px] sm:pb-0">
+        {/* Mobile: kontrol di bawah panggung, tidak menutup apa pun,
+            info laptop-slide disembunyikan karena baris ringkas
+            mobile sudah menampilkan judul dan progres. Desktop:
+            di atas area laptop, judul dan progres slide tampil. */}
+        <div className="relative z-20 flex justify-center px-3 pb-3 [&_.laptop-slide]:hidden sm:absolute sm:inset-x-0 sm:bottom-[96px] sm:pb-0 sm:[&_.laptop-slide]:block">
           {controls}
         </div>
       </div>

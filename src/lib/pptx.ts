@@ -11,6 +11,7 @@
 
 import type {
   PresentationSlide,
+  SlideImageCrop,
   SlideRender,
   SlideRenderParagraph,
   SlideRenderRun,
@@ -21,12 +22,37 @@ export const PPTX_MAX_BYTES = 20 * 1024 * 1024;
 export const PPTX_MAX_SLIDES = 60;
 /** Gambar di atas batas ini dilewati, slide tetap tampil tanpa gambar itu. */
 export const PPTX_MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+/**
+ * Budget total data URL gambar satu deck. Batas per gambar saja
+ * tidak cukup: 60 slide bergambar 6 MB bisa menghabiskan memori HP.
+ * Gambar yang melewati budget dilewati, dicatat di imageNote slide.
+ */
+export const PPTX_MAX_TOTAL_IMAGE_DATA_URL_BYTES = 24 * 1024 * 1024;
+/** Batas hasil dekompresi satu entri zip, penahan zip bomb. */
+export const PPTX_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
 
 const ERR_NOT_PPTX = 'File ini bukan PPTX yang valid. Upload file presentasi .pptx dari PowerPoint atau Google Slides.';
-const ERR_EMPTY = 'Tidak ada teks yang terbaca dari PPT ini. Periksa file-nya, atau lanjut tanpa PPT.';
+const ERR_EMPTY = 'Tidak ada slide yang terbaca dari PPT ini. Periksa file-nya, atau lanjut tanpa PPT.';
 
 const DEFAULT_SLIDE_WIDTH_EMU = 12192000;
 const DEFAULT_SLIDE_HEIGHT_EMU = 6858000;
+/** Ukuran slide sah: positif dan tidak absurd. 100 juta EMU sekitar 2,8 meter. */
+const MAX_SLIDE_EMU = 100 * 1000 * 1000;
+
+/**
+ * Ukuran slide dari sldSz. cx atau cy rusak, nol, negatif, atau
+ * absurd berarti pasangan itu dibuang, jatuh ke ukuran standar
+ * 16:9. Satu sumbu sah dan satu rusak tidak dicampur.
+ */
+export function validSlideSize(
+  cx: number | undefined,
+  cy: number | undefined
+): { widthEmu: number; heightEmu: number } {
+  const ok = (v: number | undefined): v is number =>
+    v !== undefined && Number.isFinite(v) && v > 0 && v <= MAX_SLIDE_EMU;
+  if (ok(cx) && ok(cy)) return { widthEmu: cx, heightEmu: cy };
+  return { widthEmu: DEFAULT_SLIDE_WIDTH_EMU, heightEmu: DEFAULT_SLIDE_HEIGHT_EMU };
+}
 const EMU_PER_POINT = 12700;
 
 // ---------------------------------------------------------------- zip
@@ -74,19 +100,32 @@ function readZipEntries(view: DataView, bytes: Uint8Array): ZipEntry[] {
   return entries;
 }
 
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+/**
+ * Inflate dengan batas hasil. Entri yang mengembang melewati
+ * maxBytes dibatalkan di tengah jalan, tidak ditunggu sampai
+ * selesai mengembang. Ukuran deklarasi zip yang bohong tertangkap
+ * di sini, karena pemanggil memberi maxBytes dari deklarasi itu.
+ */
+export async function inflateRawCapped(data: Uint8Array, maxBytes: number): Promise<Uint8Array> {
   const stream = new DecompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
-  void writer.write(data as BufferSource);
-  void writer.close();
+  void writer.write(data as BufferSource).catch(() => undefined);
+  void writer.close().catch(() => undefined);
   const chunks: Uint8Array[] = [];
   const reader = stream.readable.getReader();
+  let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (value) chunks.push(value);
+    if (value) {
+      total += value.length;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(ERR_NOT_PPTX);
+      }
+      chunks.push(value);
+    }
   }
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
   const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -96,19 +135,35 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
-async function readEntry(view: DataView, bytes: Uint8Array, entry: ZipEntry): Promise<Uint8Array> {
+async function readEntry(
+  view: DataView,
+  bytes: Uint8Array,
+  entry: ZipEntry,
+  maxEntryBytes: number = PPTX_MAX_ENTRY_BYTES
+): Promise<Uint8Array> {
   const pos = entry.localOffset;
   if (pos + 30 > bytes.length || view.getUint32(pos, true) !== 0x04034b50) {
     throw new Error(ERR_NOT_PPTX);
   }
+  // Deklarasi ukuran hasil yang sudah melewati batas ditolak
+  // sebelum dekompresi mulai, bukan sesudah mengembang.
+  if (entry.uncompressedSize > maxEntryBytes) throw new Error(ERR_NOT_PPTX);
   const nameLen = view.getUint16(pos + 26, true);
   const extraLen = view.getUint16(pos + 28, true);
   const start = pos + 30 + nameLen + extraLen;
+  if (start + entry.compressedSize > bytes.length) throw new Error(ERR_NOT_PPTX);
   const compressed = bytes.subarray(start, start + entry.compressedSize);
-  if (entry.method === 0) return compressed;
+  if (entry.method === 0) {
+    if (compressed.length !== entry.uncompressedSize) throw new Error(ERR_NOT_PPTX);
+    return compressed;
+  }
   if (entry.method === 8) {
     try {
-      return await inflateRaw(compressed);
+      // Hasil harus persis sebesar deklarasi. Entri bohong yang
+      // mengembang lebih besar dibatalkan saat melewati deklarasi.
+      const out = await inflateRawCapped(compressed, entry.uncompressedSize);
+      if (out.length !== entry.uncompressedSize) throw new Error(ERR_NOT_PPTX);
+      return out;
     } catch {
       throw new Error(ERR_NOT_PPTX);
     }
@@ -559,9 +614,32 @@ function colorFromContainer(container: XmlNode | undefined, theme: ThemeInfo): s
 
 type FillResult =
   | { type: 'color'; color: string }
-  | { type: 'image'; relId: string }
+  | { type: 'image'; relId: string; crop?: SlideImageCrop }
   | { type: 'none' }
   | undefined;
+
+/**
+ * Crop a:srcRect di dalam blipFill. Nilai PPTX seperseratus ribu
+ * persen, 100000 berarti 100 persen. Nilai rusak atau crop yang
+ * menghabiskan gambar diabaikan, gambar tampil utuh.
+ */
+export function parseSrcRect(blipFill: XmlNode | undefined): SlideImageCrop | undefined {
+  const srcRect = kid(blipFill, 'srcRect');
+  if (!srcRect) return undefined;
+  const frac = (name: string) => {
+    const value = (numAttr(srcRect, name) ?? 0) / 100000;
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  };
+  const crop: SlideImageCrop = {
+    left: frac('l'),
+    top: frac('t'),
+    right: frac('r'),
+    bottom: frac('b'),
+  };
+  if (crop.left + crop.right >= 1 || crop.top + crop.bottom >= 1) return undefined;
+  if (crop.left === 0 && crop.top === 0 && crop.right === 0 && crop.bottom === 0) return undefined;
+  return crop;
+}
 
 /** Isi dari solidFill, gradFill, blipFill, patternFill, atau noFill. */
 function fillFromParent(parent: XmlNode | undefined, theme: ThemeInfo): FillResult {
@@ -584,7 +662,7 @@ function fillFromParent(parent: XmlNode | undefined, theme: ThemeInfo): FillResu
     if (child.local === 'blipFill') {
       const blip = kid(child, 'blip');
       const relId = attrLocal(blip, 'embed') ?? attrLocal(blip, 'link');
-      return relId ? { type: 'image', relId } : undefined;
+      return relId ? { type: 'image', relId, crop: parseSrcRect(child) } : undefined;
     }
     if (child.local === 'patternFill') {
       const color = colorFromContainer(kid(child, 'fgClr'), theme) ?? colorFromContainer(kid(child, 'bgClr'), theme);
@@ -704,6 +782,8 @@ interface Xfrm {
   w: number;
   h: number;
   rotation: number;
+  flipH: boolean;
+  flipV: boolean;
   chX?: number;
   chY?: number;
   chW?: number;
@@ -727,6 +807,8 @@ function parseXfrm(node: XmlNode | undefined): Xfrm | undefined {
     w,
     h,
     rotation: (numAttr(node, 'rot') ?? 0) / 60000,
+    flipH: boolAttr(node, 'flipH') === true,
+    flipV: boolAttr(node, 'flipV') === true,
     chX: numAttr(chOff, 'x'),
     chY: numAttr(chOff, 'y'),
     chW: numAttr(chExt, 'cx'),
@@ -763,8 +845,8 @@ function groupAffine(xfrm: Xfrm): Affine {
   const chY = xfrm.chY ?? xfrm.y;
   const chW = xfrm.chW && xfrm.chW !== 0 ? xfrm.chW : xfrm.w;
   const chH = xfrm.chH && xfrm.chH !== 0 ? xfrm.chH : xfrm.h;
-  const scaleX = xfrm.w / chW;
-  const scaleY = xfrm.h / chH;
+  const scaleX = (xfrm.w / chW) * (xfrm.flipH ? -1 : 1);
+  const scaleY = (xfrm.h / chH) * (xfrm.flipV ? -1 : 1);
   const rad = (xfrm.rotation * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -792,6 +874,8 @@ interface Placement {
   w: number;
   h: number;
   rotation?: number;
+  flipH?: boolean;
+  flipV?: boolean;
 }
 
 function placeShape(xfrm: Xfrm, affine: Affine): Placement {
@@ -799,16 +883,31 @@ function placeShape(xfrm: Xfrm, affine: Affine): Placement {
   const centerLocalY = xfrm.y + xfrm.h / 2;
   const centerX = affine.a * centerLocalX + affine.c * centerLocalY + affine.e;
   const centerY = affine.b * centerLocalX + affine.d * centerLocalY + affine.f;
-  const w = Math.abs(xfrm.w) * Math.hypot(affine.a, affine.b);
-  const h = Math.abs(xfrm.h) * Math.hypot(affine.c, affine.d);
-  let rotation = xfrm.rotation + (Math.atan2(affine.b, affine.a) * 180) / Math.PI;
+  // Matriks efektif bentuk: affine induk, rotasi sendiri, flip
+  // sendiri. Diuraikan jadi rotasi plus cermin supaya renderer
+  // cukup menggambar dengan rotate lalu scale(-1, 1) atau (1, -1).
+  // Flip grup induk ikut terbawa lewat determinan affine.
+  const rad = (xfrm.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const sx = xfrm.flipH ? -1 : 1;
+  const sy = xfrm.flipV ? -1 : 1;
+  const local: Affine = { a: cos * sx, b: sin * sx, c: -sin * sy, d: cos * sy, e: 0, f: 0 };
+  const m = composeAffine(affine, local);
+  const w = Math.abs(xfrm.w) * Math.hypot(m.a, m.b);
+  const h = Math.abs(xfrm.h) * Math.hypot(m.c, m.d);
+  let rotation = (Math.atan2(m.b, m.a) * 180) / Math.PI;
   rotation = ((rotation % 360) + 360) % 360;
+  // Determinan negatif berarti ada cermin. Ditulis sebagai flipV
+  // sesudah rotasi, setara matriks yang sama untuk gambar dan garis.
+  const mirrored = m.a * m.d - m.b * m.c < 0;
   return {
     x: centerX - w / 2,
     y: centerY - h / 2,
     w,
     h,
     rotation: Math.abs(rotation) > 0.01 && Math.abs(rotation - 360) > 0.01 ? rotation : undefined,
+    flipV: mirrored || undefined,
   };
 }
 
@@ -902,11 +1001,11 @@ function matchPlaceholder(
 function defaultPlaceholderBox(type: string, ctx: RenderContext): Xfrm {
   const w = ctx.widthEmu;
   const h = ctx.heightEmu;
-  if (type === 'title') return { x: w * 0.05, y: h * 0.04, w: w * 0.9, h: h * 0.18, rotation: 0 };
-  if (type === 'ctrTitle') return { x: w * 0.08, y: h * 0.3, w: w * 0.84, h: h * 0.25, rotation: 0 };
-  if (type === 'subTitle') return { x: w * 0.1, y: h * 0.56, w: w * 0.8, h: h * 0.16, rotation: 0 };
-  if (type === 'body') return { x: w * 0.06, y: h * 0.25, w: w * 0.88, h: h * 0.68, rotation: 0 };
-  return { x: w * 0.05, y: h * 0.05, w: w * 0.9, h: h * 0.9, rotation: 0 };
+  if (type === 'title') return { x: w * 0.05, y: h * 0.04, w: w * 0.9, h: h * 0.18, rotation: 0, flipH: false, flipV: false };
+  if (type === 'ctrTitle') return { x: w * 0.08, y: h * 0.3, w: w * 0.84, h: h * 0.25, rotation: 0, flipH: false, flipV: false };
+  if (type === 'subTitle') return { x: w * 0.1, y: h * 0.56, w: w * 0.8, h: h * 0.16, rotation: 0, flipH: false, flipV: false };
+  if (type === 'body') return { x: w * 0.06, y: h * 0.25, w: w * 0.88, h: h * 0.68, rotation: 0, flipH: false, flipV: false };
+  return { x: w * 0.05, y: h * 0.05, w: w * 0.9, h: h * 0.9, rotation: 0, flipH: false, flipV: false };
 }
 
 // ---------------------------------------------------------------- paragraf
@@ -1081,9 +1180,13 @@ function parseShapeNode(
 
   let fill: string | undefined;
   let imageDataUrl: string | undefined;
+  let imageCrop: SlideImageCrop | undefined;
   const fillResult = fillFromParent(spPr, ctx.theme);
   if (fillResult?.type === 'color') fill = fillResult.color;
-  else if (fillResult?.type === 'image') imageDataUrl = ctx.resolveImage?.(fillResult.relId, ctx.source);
+  else if (fillResult?.type === 'image') {
+    imageDataUrl = ctx.resolveImage?.(fillResult.relId, ctx.source);
+    imageCrop = fillResult.crop;
+  }
   else if (fillResult === undefined && !isConnector) fill = styleRefColor(shape, 'fillRef', ctx);
 
   const { line, lineWidthPt } = lineFromSpPr(spPr, shape, ctx);
@@ -1111,6 +1214,7 @@ function parseShapeNode(
     anchor,
     paragraphs: hasText ? paragraphs : undefined,
     imageDataUrl,
+    imageCrop,
   });
 }
 
@@ -1125,7 +1229,8 @@ function parsePictureNode(
   if (!xfrm) return;
   const placement = placeShape(xfrm, affine);
   if (placement.w <= 0 || placement.h <= 0) return;
-  const blip = kid(kid(pic, 'blipFill'), 'blip');
+  const blipFill = kid(pic, 'blipFill');
+  const blip = kid(blipFill, 'blip');
   const relId = attrLocal(blip, 'embed') ?? attrLocal(blip, 'link');
   const geom = kid(spPr, 'prstGeom')?.attrs.prst;
   const { line, lineWidthPt } = lineFromSpPr(spPr, pic, ctx);
@@ -1136,6 +1241,7 @@ function parsePictureNode(
     line,
     lineWidthPt,
     imageDataUrl: relId ? ctx.resolveImage?.(relId, ctx.source) : undefined,
+    imageCrop: parseSrcRect(blipFill),
   });
 }
 
@@ -1256,7 +1362,7 @@ function walkSpTree(
 function parseBackground(
   cSld: XmlNode | undefined,
   ctx: RenderContext
-): { background?: string; backgroundImageDataUrl?: string } | undefined {
+): { background?: string; backgroundImageDataUrl?: string; backgroundImageCrop?: SlideImageCrop } | undefined {
   const bg = kid(cSld, 'bg');
   if (!bg) return undefined;
   const bgPr = kid(bg, 'bgPr');
@@ -1265,7 +1371,7 @@ function parseBackground(
     if (fill?.type === 'color') return { background: fill.color };
     if (fill?.type === 'image') {
       const url = ctx.resolveImage?.(fill.relId, ctx.source);
-      if (url) return { backgroundImageDataUrl: url };
+      if (url) return { backgroundImageDataUrl: url, backgroundImageCrop: fill.crop };
       return undefined;
     }
     if (fill?.type === 'none') return { background: '#FFFFFF' };
@@ -1291,8 +1397,7 @@ function spTreeOf(root: XmlNode | undefined): XmlNode | undefined {
  * slide, placeholder layout dan master tidak ikut.
  */
 export function parseSlideRender(xml: string, opts: SlideRenderOptions = {}): SlideRender {
-  const widthEmu = opts.widthEmu ?? DEFAULT_SLIDE_WIDTH_EMU;
-  const heightEmu = opts.heightEmu ?? DEFAULT_SLIDE_HEIGHT_EMU;
+  const { widthEmu, heightEmu } = validSlideSize(opts.widthEmu, opts.heightEmu);
   const theme = parseTheme(opts.themeXml);
   if (opts.themeColors) Object.assign(theme.colors, opts.themeColors);
 
@@ -1368,7 +1473,21 @@ function embedIds(xml: string): string[] {
   return ids;
 }
 
-export async function parsePptx(buffer: ArrayBuffer): Promise<PresentationSlide[]> {
+export interface ParsePptxOptions {
+  /** Budget total data URL gambar, untuk tes dan penyesuaian. */
+  maxTotalImageDataUrlBytes?: number;
+  maxImageBytes?: number;
+  maxEntryBytes?: number;
+}
+
+export async function parsePptx(
+  buffer: ArrayBuffer,
+  opts: ParsePptxOptions = {}
+): Promise<PresentationSlide[]> {
+  const maxTotalImageDataUrlBytes =
+    opts.maxTotalImageDataUrlBytes ?? PPTX_MAX_TOTAL_IMAGE_DATA_URL_BYTES;
+  const maxImageBytes = opts.maxImageBytes ?? PPTX_MAX_IMAGE_BYTES;
+  const maxEntryBytes = opts.maxEntryBytes ?? PPTX_MAX_ENTRY_BYTES;
   if (buffer.byteLength > PPTX_MAX_BYTES) {
     throw new Error('File PPT terlalu besar. Maksimal 20 MB, kecilkan gambar di dalamnya dulu.');
   }
@@ -1391,7 +1510,7 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<PresentationSlide[
     if (!cached) {
       const entry = byName.get(name);
       cached = entry
-        ? readEntry(view, bytes, entry).then(
+        ? readEntry(view, bytes, entry, maxEntryBytes).then(
             (data) => decoder.decode(data),
             () => undefined
           )
@@ -1412,22 +1531,38 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<PresentationSlide[
     return cached;
   };
   const imageCache = new Map<string, Promise<string | undefined>>();
+  /** Path gambar yang dilewati karena batas per gambar atau budget total. */
+  const skippedImages = new Set<string>();
+  let imageBudgetUsed = 0;
   const readImageDataUrl = (path: string): Promise<string | undefined> => {
     let cached = imageCache.get(path);
     if (!cached) {
       const entry = byName.get(path);
-      cached = (async () => {
-        if (!entry || entry.uncompressedSize > PPTX_MAX_IMAGE_BYTES) return undefined;
-        try {
-          const data = await readEntry(view, bytes, entry);
-          if (data.length > PPTX_MAX_IMAGE_BYTES) return undefined;
-          const ext = path.split('.').pop()?.toLowerCase() ?? '';
-          const mime = IMAGE_MIME[ext] ?? 'application/octet-stream';
-          return `data:${mime};base64,${bytesToBase64(data)}`;
-        } catch {
-          return undefined;
-        }
-      })();
+      // Reservasi budget sinkron sebelum await, supaya preload
+      // paralel tidak sama-sama lolos melewati budget total.
+      // Perkiraan panjang data URL: awalan mime plus base64 4/3.
+      const estimated = entry ? 32 + Math.ceil(entry.uncompressedSize / 3) * 4 : 0;
+      if (!entry || entry.uncompressedSize > maxImageBytes || imageBudgetUsed + estimated > maxTotalImageDataUrlBytes) {
+        if (entry) skippedImages.add(path);
+        cached = Promise.resolve(undefined);
+      } else {
+        imageBudgetUsed += estimated;
+        cached = (async () => {
+          try {
+            const data = await readEntry(view, bytes, entry, maxEntryBytes);
+            if (data.length > maxImageBytes) {
+              skippedImages.add(path);
+              return undefined;
+            }
+            const ext = path.split('.').pop()?.toLowerCase() ?? '';
+            const mime = IMAGE_MIME[ext] ?? 'application/octet-stream';
+            return `data:${mime};base64,${bytesToBase64(data)}`;
+          } catch {
+            skippedImages.add(path);
+            return undefined;
+          }
+        })();
+      }
       imageCache.set(path, cached);
     }
     return cached;
@@ -1445,8 +1580,7 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<PresentationSlide[
   if (presentationXml) {
     const presentationRoot = parseXml(presentationXml);
     const sldSz = presentationRoot ? findDescendant(presentationRoot, 'sldSz') : undefined;
-    widthEmu = numAttr(sldSz, 'cx') ?? widthEmu;
-    heightEmu = numAttr(sldSz, 'cy') ?? heightEmu;
+    ({ widthEmu, heightEmu } = validSlideSize(numAttr(sldSz, 'cx'), numAttr(sldSz, 'cy')));
   }
 
   const themeName =
@@ -1454,81 +1588,107 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<PresentationSlide[
     entries.map((e) => e.name).find((name) => /^ppt\/theme\/theme\d+\.xml$/.test(name));
   const themeXml = themeName ? await readText(themeName) : undefined;
 
-  /** Muat gambar yang dirujuk XML lewat relasinya jadi peta id ke data URL. */
+  /**
+   * Muat gambar yang dirujuk XML lewat relasinya jadi peta id ke
+   * data URL, plus hitungan gambar yang dilewati karena budget.
+   */
   const preloadImages = async (
     xml: string | undefined,
     ownerPath: string | undefined
-  ): Promise<Map<string, string>> => {
+  ): Promise<{ map: Map<string, string>; skipped: number }> => {
     const map = new Map<string, string>();
-    if (!xml || !ownerPath) return map;
+    if (!xml || !ownerPath) return { map, skipped: 0 };
     const rels = await readRels(ownerPath);
+    const countedSkip = new Set<string>();
     await Promise.all(
       embedIds(xml).map(async (relId) => {
         const rel = rels.get(relId);
         if (!rel || /^https?:/i.test(rel.target)) return;
-        const url = await readImageDataUrl(resolveTarget(dirOf(ownerPath), rel.target));
+        const path = resolveTarget(dirOf(ownerPath), rel.target);
+        const url = await readImageDataUrl(path);
         if (url) map.set(relId, url);
+        else if (skippedImages.has(path)) countedSkip.add(path);
       })
     );
-    return map;
+    return { map, skipped: countedSkip.size };
   };
 
   const slides: PresentationSlide[] = [];
-  for (const name of ordered.slice(0, PPTX_MAX_SLIDES)) {
+  const orderedSlides = ordered.slice(0, PPTX_MAX_SLIDES);
+  for (let index = 0; index < orderedSlides.length; index++) {
+    const name = orderedSlides[index];
     const xml = await readText(name);
-    if (!xml) continue;
-    const paragraphs = slideParagraphs(xml);
-    if (paragraphs.length === 0) continue;
+    // Slide hanya gambar atau kosong tetap masuk daftar. Nomor
+    // slide tidak bergeser, judul cadangan menyebut keadaannya
+    // dengan jujur, render aslinya tetap tampil di proyektor.
+    const paragraphs = xml ? slideParagraphs(xml) : [];
     const [title, ...rest] = paragraphs;
     const slide: PresentationSlide = {
-      id: `ppt-${slides.length + 1}`,
-      title: title.slice(0, 160),
+      id: `ppt-${index + 1}`,
+      title: title ? title.slice(0, 160) : `Slide ${index + 1} (tanpa teks)`,
       bullets: rest.slice(0, 8).map((line) => line.slice(0, 240)),
       source: 'ppt',
     };
 
-    try {
-      const slideRels = await readRels(name);
-      let layoutPath: string | undefined;
-      for (const rel of slideRels.values()) {
-        if (rel.type.endsWith('/slideLayout') || rel.target.includes('slideLayouts/')) {
-          layoutPath = resolveTarget(dirOf(name), rel.target);
-          break;
-        }
-      }
-      const layoutXml = layoutPath ? await readText(layoutPath) : undefined;
-      let masterPath: string | undefined;
-      if (layoutPath) {
-        const layoutRels = await readRels(layoutPath);
-        for (const rel of layoutRels.values()) {
-          if (rel.type.endsWith('/slideMaster') || rel.target.includes('slideMasters/')) {
-            masterPath = resolveTarget(dirOf(layoutPath), rel.target);
+    if (xml) {
+      try {
+        const slideRels = await readRels(name);
+        let layoutPath: string | undefined;
+        for (const rel of slideRels.values()) {
+          if (rel.type.endsWith('/slideLayout') || rel.target.includes('slideLayouts/')) {
+            layoutPath = resolveTarget(dirOf(name), rel.target);
             break;
           }
         }
+        const layoutXml = layoutPath ? await readText(layoutPath) : undefined;
+        let masterPath: string | undefined;
+        if (layoutPath) {
+          const layoutRels = await readRels(layoutPath);
+          for (const rel of layoutRels.values()) {
+            if (rel.type.endsWith('/slideMaster') || rel.target.includes('slideMasters/')) {
+              masterPath = resolveTarget(dirOf(layoutPath), rel.target);
+              break;
+            }
+          }
+        }
+        const masterXml = masterPath ? await readText(masterPath) : undefined;
+        const [slideImages, layoutImages, masterImages] = await Promise.all([
+          preloadImages(xml, name),
+          preloadImages(layoutXml, layoutPath),
+          preloadImages(masterXml, masterPath),
+        ]);
+        const skipped = slideImages.skipped + layoutImages.skipped + masterImages.skipped;
+        if (skipped > 0) {
+          slide.imageNote = `${skipped} gambar di slide ini dilewati supaya tidak menghabiskan memori HP. Slide tetap tampil tanpa gambar itu.`;
+        }
+        const render = parseSlideRender(xml, {
+          widthEmu,
+          heightEmu,
+          themeXml,
+          layoutXml,
+          masterXml,
+          resolveImage: (relId, source) =>
+            source === 'slide'
+              ? slideImages.map.get(relId)
+              : source === 'layout'
+                ? layoutImages.map.get(relId)
+                : masterImages.map.get(relId),
+        });
+        if (render.shapes.length > 0 || render.backgroundImageDataUrl) slide.render = render;
+      } catch {
+        // Render gagal tidak boleh menjatuhkan judul dan poin.
       }
-      const masterXml = masterPath ? await readText(masterPath) : undefined;
-      const [slideImages, layoutImages, masterImages] = await Promise.all([
-        preloadImages(xml, name),
-        preloadImages(layoutXml, layoutPath),
-        preloadImages(masterXml, masterPath),
-      ]);
-      const render = parseSlideRender(xml, {
-        widthEmu,
-        heightEmu,
-        themeXml,
-        layoutXml,
-        masterXml,
-        resolveImage: (relId, source) =>
-          source === 'slide'
-            ? slideImages.get(relId)
-            : source === 'layout'
-              ? layoutImages.get(relId)
-              : masterImages.get(relId),
-      });
-      if (render.shapes.length > 0) slide.render = render;
-    } catch {
-      // Render gagal tidak boleh menjatuhkan judul dan poin.
+    }
+
+    if (!title) {
+      const hasPicture =
+        slide.render?.backgroundImageDataUrl !== undefined ||
+        (slide.render?.shapes.some((s) => s.kind === 'picture' || s.imageDataUrl) ?? false);
+      slide.bullets = [
+        hasPicture
+          ? 'Slide ini hanya gambar, tanpa teks terbaca.'
+          : 'Slide ini kosong atau tanpa teks terbaca.',
+      ];
     }
 
     slides.push(slide);
