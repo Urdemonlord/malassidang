@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'zlib';
-import { decodeXmlText, orderedSlideNames, parsePptx, parseSlideRender, parseThemeColors, pptContextText, slideParagraphs } from './pptx';
+import { decodeXmlText, inflateRawCapped, orderedSlideNames, parsePptx, parseSlideRender, parseThemeColors, pptContextText, slideParagraphs, validSlideSize } from './pptx';
 
 /** Zip minimal untuk tes, entri terdeflate seperti PPTX asli. */
 function buildZip(files: { name: string; content: string | Uint8Array }[]): ArrayBuffer {
@@ -90,9 +90,12 @@ describe('parsePptx', () => {
     await expect(parsePptx(noSlides)).rejects.toThrow(/bukan PPTX/);
   });
 
-  it('menolak pptx tanpa teks', async () => {
+  it('slide tanpa teks tetap masuk daftar, nomor tidak bergeser', async () => {
     const buffer = buildZip([{ name: 'ppt/slides/slide1.xml', content: slideXml([]) }]);
-    await expect(parsePptx(buffer)).rejects.toThrow(/Tidak ada teks/);
+    const slides = await parsePptx(buffer);
+    expect(slides).toHaveLength(1);
+    expect(slides[0].title).toBe('Slide 1 (tanpa teks)');
+    expect(slides[0].bullets[0]).toMatch(/tanpa teks terbaca/);
   });
 });
 
@@ -346,5 +349,138 @@ describe('parsePptx render setia-asli', () => {
       font: 'Georgia',
     });
     expect(render?.shapes[2].imageDataUrl).toMatch(/^data:image\/png;base64,/);
+  });
+});
+
+describe('temuan pakem PR #22', () => {
+  const picSlide = (title: string | null, relId: string, extra = '') =>
+    renderSlideXml(
+      (title
+        ? `<p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:t>${title}</a:t></a:r></a:p></p:txBody></p:sp>`
+        : '') +
+        `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Foto"/></p:nvPicPr>
+         <p:blipFill><a:blip r:embed="${relId}"/>${extra}</p:blipFill>
+         <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="4000000"/></a:xfrm></p:spPr></p:pic>`
+    );
+  const imageRels = (relId: string, media: string) =>
+    `<Relationships><Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${media}"/></Relationships>`;
+
+  it('budget total data URL: gambar lewat budget dilewati dengan catatan jujur', async () => {
+    const img = new Uint8Array(3000).fill(7);
+    const buffer = buildZip([
+      { name: 'ppt/slides/slide1.xml', content: picSlide('Satu', 'rId1') },
+      { name: 'ppt/slides/_rels/slide1.xml.rels', content: imageRels('rId1', 'image1.png') },
+      { name: 'ppt/media/image1.png', content: img },
+      { name: 'ppt/slides/slide2.xml', content: picSlide('Dua', 'rId1') },
+      { name: 'ppt/slides/_rels/slide2.xml.rels', content: imageRels('rId1', 'image2.png') },
+      { name: 'ppt/media/image2.png', content: img },
+    ]);
+    // Satu gambar 3000 byte jadi data URL sekitar 4032 karakter.
+    const slides = await parsePptx(buffer, { maxTotalImageDataUrlBytes: 5000 });
+    expect(slides[0].render?.shapes.find((s) => s.kind === 'picture')?.imageDataUrl).toMatch(/^data:/);
+    expect(slides[0].imageNote).toBeUndefined();
+    expect(slides[1].render?.shapes.find((s) => s.kind === 'picture')?.imageDataUrl).toBeUndefined();
+    expect(slides[1].imageNote).toMatch(/dilewati supaya tidak menghabiskan memori HP/);
+  });
+
+  it('inflate dibatasi: hasil melewati cap dibatalkan, deklarasi bohong tertangkap', async () => {
+    const bomb = new Uint8Array(deflateRawSync(new Uint8Array(200000)));
+    await expect(inflateRawCapped(bomb, 1000)).rejects.toThrow(/bukan PPTX/);
+    const ok = await inflateRawCapped(bomb, 200000);
+    expect(ok.length).toBe(200000);
+
+    // Deklarasi ukuran hasil di central directory dikecilkan.
+    // Hasil asli lebih besar, entri ditolak, slide jadi cadangan
+    // tanpa teks dan nomornya tidak bergeser.
+    const buffer = buildZip([
+      { name: 'ppt/slides/slide1.xml', content: slideXml(['Judul Yang Panjang Sekali Untuk Tes']) },
+      { name: 'ppt/slides/slide2.xml', content: slideXml(['Slide Berikutnya']) },
+    ]);
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    for (let i = 0; i + 46 < bytes.length; i++) {
+      if (view.getUint32(i, true) === 0x02014b50) {
+        view.setUint32(i + 24, 10, true);
+        break;
+      }
+    }
+    const slides = await parsePptx(buffer);
+    expect(slides).toHaveLength(2);
+    expect(slides[0].title).toBe('Slide 1 (tanpa teks)');
+    expect(slides[1].title).toBe('Slide Berikutnya');
+  });
+
+  it('slide hanya gambar tampil render aslinya, judul cadangan jujur', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const buffer = buildZip([
+      { name: 'ppt/slides/slide1.xml', content: slideXml(['Pembuka']) },
+      { name: 'ppt/slides/slide2.xml', content: picSlide(null, 'rId1') },
+      { name: 'ppt/slides/_rels/slide2.xml.rels', content: imageRels('rId1', 'image1.png') },
+      { name: 'ppt/media/image1.png', content: png },
+      { name: 'ppt/slides/slide3.xml', content: slideXml(['Penutup']) },
+    ]);
+    const slides = await parsePptx(buffer);
+    expect(slides.map((s) => s.title)).toEqual(['Pembuka', 'Slide 2 (tanpa teks)', 'Penutup']);
+    expect(slides[1].bullets).toEqual(['Slide ini hanya gambar, tanpa teks terbaca.']);
+    const pic = slides[1].render?.shapes.find((s) => s.kind === 'picture');
+    expect(pic?.imageDataUrl).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it('flipH flipV terbaca di gambar, konektor, dan panah', () => {
+    const xml = renderSlideXml(
+      `<p:pic><p:blipFill><a:blip r:embed="rId1"/></p:blipFill>
+       <p:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="1000000" cy="500000"/></a:xfrm></p:spPr></p:pic>
+       <p:cxnSp><p:spPr><a:xfrm flipV="1"><a:off x="0" y="1000000"/><a:ext cx="1000000" cy="500000"/></a:xfrm>
+       <a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>
+       <a:ln><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:tailEnd type="arrow"/></a:ln></p:spPr></p:cxnSp>
+       <p:sp><p:spPr><a:xfrm flipH="1" flipV="1"><a:off x="0" y="2000000"/><a:ext cx="1000000" cy="500000"/></a:xfrm>
+       <a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom>
+       <a:solidFill><a:srgbClr val="00AA00"/></a:solidFill></p:spPr></p:sp>`
+    );
+    const render = parseSlideRender(xml, { resolveImage: () => 'data:image/png;base64,AAAA' });
+    const [pic, connector, arrow] = render.shapes;
+    // Cermin ditulis rotasi 180 plus flipV, matriksnya sama.
+    expect(pic.flipV).toBe(true);
+    expect(pic.rotation).toBe(180);
+    expect(connector.geom).toBe('straightConnector1');
+    expect(connector.flipV).toBe(true);
+    expect(connector.rotation).toBeUndefined();
+    // flipH plus flipV setara rotasi 180 tanpa cermin.
+    expect(arrow.rotation).toBe(180);
+    expect(arrow.flipV).toBeUndefined();
+  });
+
+  it('crop a:srcRect terbaca sebagai pecahan', () => {
+    const xml = renderSlideXml(
+      `<p:pic><p:blipFill><a:blip r:embed="rId1"/><a:srcRect l="25000" t="10000" r="5000" b="20000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+       <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="500000"/></a:xfrm></p:spPr></p:pic>`
+    );
+    const render = parseSlideRender(xml, { resolveImage: () => 'data:image/png;base64,AAAA' });
+    expect(render.shapes[0].imageCrop).toEqual({ left: 0.25, top: 0.1, right: 0.05, bottom: 0.2 });
+  });
+
+  it('sldSz rusak jatuh ke ukuran standar', async () => {
+    expect(validSlideSize(9144000, 5143500)).toEqual({ widthEmu: 9144000, heightEmu: 5143500 });
+    expect(validSlideSize(0, 5143500)).toEqual({ widthEmu: 12192000, heightEmu: 6858000 });
+    expect(validSlideSize(-5, -5)).toEqual({ widthEmu: 12192000, heightEmu: 6858000 });
+    expect(validSlideSize(Number.NaN, 100)).toEqual({ widthEmu: 12192000, heightEmu: 6858000 });
+    expect(validSlideSize(999999999, 6858000)).toEqual({ widthEmu: 12192000, heightEmu: 6858000 });
+    expect(validSlideSize(undefined, undefined)).toEqual({ widthEmu: 12192000, heightEmu: 6858000 });
+
+    const buffer = buildZip([
+      {
+        name: 'ppt/presentation.xml',
+        content:
+          '<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldSz cx="0" cy="-12"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+      },
+      {
+        name: 'ppt/_rels/presentation.xml.rels',
+        content: '<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>',
+      },
+      { name: 'ppt/slides/slide1.xml', content: picSlide('Judul', 'rId9') },
+    ]);
+    const slides = await parsePptx(buffer);
+    expect(slides[0].render?.widthEmu).toBe(12192000);
+    expect(slides[0].render?.heightEmu).toBe(6858000);
   });
 });

@@ -35,6 +35,14 @@ export interface SlideRenderParagraph {
   bullet?: boolean;
 }
 
+/** Crop gambar a:srcRect, pecahan 0..1 dari tiap sisi. */
+export interface SlideImageCrop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface SlideRenderShape {
   kind: 'shape' | 'picture';
   geom?: string;
@@ -43,12 +51,17 @@ export interface SlideRenderShape {
   w: number;
   h: number;
   rotation?: number;
+  /** Cermin horizontal dari a:xfrm flipH. */
+  flipH?: boolean;
+  /** Cermin vertikal dari a:xfrm flipV. */
+  flipV?: boolean;
   fill?: string;
   line?: string;
   lineWidthPt?: number;
   anchor?: 't' | 'ctr' | 'b';
   paragraphs?: SlideRenderParagraph[];
   imageDataUrl?: string;
+  imageCrop?: SlideImageCrop;
 }
 
 /** Tampilan slide asli dari PPTX. Koordinat x/y/w/h dalam EMU asli slide. */
@@ -57,6 +70,7 @@ export interface SlideRender {
   heightEmu: number;
   background?: string;
   backgroundImageDataUrl?: string;
+  backgroundImageCrop?: SlideImageCrop;
   shapes: SlideRenderShape[];
 }
 
@@ -68,6 +82,8 @@ export interface PresentationSlide {
   source: 'dokumen' | 'abstrak' | 'ppt';
   /** Render setia-asli, hanya ada untuk slide dari PPTX. */
   render?: SlideRender;
+  /** Catatan jujur bila gambar slide ini dilewati karena budget. */
+  imageNote?: string;
 }
 
 export interface SlideInput {

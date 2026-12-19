@@ -21,6 +21,7 @@ import type { PresentationSlide, SessionMode } from '@/lib/slides';
 import { parsePptx, pptContextText } from '@/lib/pptx';
 import VoxelSession from '@/components/VoxelSession';
 import SlideCanvas from '@/components/SlideCanvas';
+import { clearSlideImageCache } from '@/lib/slide-render';
 import { buildPresentationSummary, recordExplanation, unexplainedSlideIndexes } from '@/lib/presentation';
 import type { SlideExplanation } from '@/lib/presentation';
 
@@ -408,6 +409,8 @@ export default function SimulationPage() {
     }
     setIsParsingPpt(true);
     setError(null);
+    // Deck baru, bitmap deck lama dilepas dari cache gambar.
+    clearSlideImageCache();
     try {
       const parsed = await parsePptx(await file.arrayBuffer());
       setPptSlides(parsed);
@@ -888,9 +891,19 @@ export default function SimulationPage() {
                       <p className="mt-1 text-xs text-secondary">
                         {pptSlides.length} slide terbaca. Slide tampil di proyektor mendekati aslinya, latar, posisi, warna, dan gambar ikut. Font khusus dan animasi bisa berbeda. Slide ini juga jadi bahan pertanyaan penguji.
                       </p>
+                      {pptSlides.some((s) => s.imageNote) && (
+                        <p className="mt-1 text-xs text-danger">
+                          Sebagian gambar dilewati supaya tidak menghabiskan memori HP.{' '}
+                          {pptSlides
+                            .map((s, i) => (s.imageNote ? `Slide ${i + 1}` : null))
+                            .filter(Boolean)
+                            .join(', ')}{' '}
+                          tetap tampil tanpa gambar itu.
+                        </p>
+                      )}
                       <button
                         type="button"
-                        onClick={() => { setPptSlides([]); setPptFileName(''); }}
+                        onClick={() => { clearSlideImageCache(); setPptSlides([]); setPptFileName(''); }}
                         className="mt-1 inline-flex min-h-[44px] items-center text-xs font-medium text-danger hover:underline"
                       >
                         Hapus PPT, pakai slide otomatis

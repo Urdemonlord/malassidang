@@ -8,6 +8,7 @@
  */
 
 import type {
+  SlideImageCrop,
   SlideRender,
   SlideRenderParagraph,
   SlideRenderRun,
@@ -30,9 +31,64 @@ interface ImageEntry {
   loaded: boolean;
   failed: boolean;
   waiters: Set<() => void>;
+  /** Panjang data URL, dipakai membatasi total ukuran cache. */
+  size: number;
 }
 
+/**
+ * Cache gambar slide dibatasi entri dan total ukuran. Deck lama
+ * tidak menahan bitmap di memori sesudah upload deck baru:
+ * clearSlideImageCache dipanggil tiap upload PPT baru.
+ */
+export const SLIDE_IMAGE_CACHE_MAX_ENTRIES = 40;
+export const SLIDE_IMAGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+
 const imageCache = new Map<string, ImageEntry>();
+let imageCacheBytes = 0;
+
+function releaseImageEntry(entry: ImageEntry): void {
+  entry.img.onload = null;
+  entry.img.onerror = null;
+  // Lepas bitmap: kosongkan src sesudah handler dicabut.
+  try {
+    entry.img.removeAttribute?.('src');
+  } catch {
+    // Abaikan, entri tetap dibuang dari cache.
+  }
+  entry.img.src = '';
+  const waiters = [...entry.waiters];
+  entry.waiters.clear();
+  waiters.forEach((waiter) => waiter());
+}
+
+/** Buang semua gambar cache dan lepas bitmapnya. Antar upload PPT. */
+export function clearSlideImageCache(): void {
+  for (const entry of imageCache.values()) releaseImageEntry(entry);
+  imageCache.clear();
+  imageCacheBytes = 0;
+}
+
+/** Keadaan cache untuk tes dan diagnosis. */
+export function slideImageCacheStats(): { entries: number; bytes: number } {
+  return { entries: imageCache.size, bytes: imageCacheBytes };
+}
+
+function evictImageCache(keepKey: string): void {
+  // Map menjaga urutan sisip, getImage memindah yang dipakai ke
+  // ekor. Buang dari kepala, yang paling lama tidak dipakai.
+  for (const [key, entry] of imageCache) {
+    if (
+      imageCache.size <= SLIDE_IMAGE_CACHE_MAX_ENTRIES &&
+      imageCacheBytes <= SLIDE_IMAGE_CACHE_MAX_BYTES
+    ) {
+      break;
+    }
+    if (key === keepKey) continue;
+    imageCache.delete(key);
+    imageCacheBytes -= entry.size;
+    releaseImageEntry(entry);
+  }
+}
 
 /**
  * Ambil gambar dari cache. Bila belum termuat, onReady dipanggil
@@ -42,10 +98,17 @@ const imageCache = new Map<string, ImageEntry>();
 function getImage(dataUrl: string, onReady: () => void): HTMLImageElement | undefined {
   if (typeof Image === 'undefined') return undefined;
   let entry = imageCache.get(dataUrl);
+  if (entry) {
+    // Tandai baru dipakai, urutan LRU.
+    imageCache.delete(dataUrl);
+    imageCache.set(dataUrl, entry);
+  }
   if (!entry) {
     const img = new Image();
-    entry = { img, loaded: false, failed: false, waiters: new Set() };
+    entry = { img, loaded: false, failed: false, waiters: new Set(), size: dataUrl.length };
     imageCache.set(dataUrl, entry);
+    imageCacheBytes += entry.size;
+    evictImageCache(dataUrl);
     const settle = (ok: boolean) => {
       if (!entry || entry.loaded || entry.failed) return;
       entry.loaded = ok;
@@ -448,6 +511,48 @@ function drawShapeText(
   }
 }
 
+const ARROW_GEOMS = new Set([
+  'rightArrow',
+  'leftArrow',
+  'upArrow',
+  'downArrow',
+  'leftRightArrow',
+  'upDownArrow',
+  'bentArrow',
+  'curvedRightArrow',
+  'curvedLeftArrow',
+  'curvedUpArrow',
+  'curvedDownArrow',
+  'stripedRightArrow',
+  'notchedRightArrow',
+]);
+
+/**
+ * Gambar dengan crop a:srcRect. Sumber dipotong pecahan tiap sisi,
+ * tujuan tetap kotak bentuk. Tanpa crop, gambar utuh.
+ */
+function drawCroppedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  crop: SlideImageCrop | undefined,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  const naturalW = img.naturalWidth || img.width;
+  const naturalH = img.naturalHeight || img.height;
+  if (!crop || !naturalW || !naturalH) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+  const sx = crop.left * naturalW;
+  const sy = crop.top * naturalH;
+  const sw = Math.max(1, (1 - crop.left - crop.right) * naturalW);
+  const sh = Math.max(1, (1 - crop.top - crop.bottom) * naturalH);
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 // ---------------------------------------------------------------- render asli
 
 function drawRender(
@@ -505,7 +610,7 @@ function drawRender(
 
   if (render.backgroundImageDataUrl) {
     const bg = loadImage(render.backgroundImageDataUrl);
-    if (bg) ctx.drawImage(bg, 0, 0, slideW, slideH);
+    if (bg) drawCroppedImage(ctx, bg, render.backgroundImageCrop, 0, 0, slideW, slideH);
   }
 
   for (const shape of render.shapes) {
@@ -515,6 +620,12 @@ function drawRender(
     ctx.save();
     ctx.translate((shape.x + shape.w / 2) * scale, (shape.y + shape.h / 2) * scale);
     if (shape.rotation) ctx.rotate((shape.rotation * Math.PI) / 180);
+    // flipH dan flipV untuk gambar, konektor, dan panah. Teks
+    // bentuk tidak ikut dicerminkan, tetap terbaca.
+    const flipped =
+      (shape.flipH || shape.flipV) &&
+      (shape.kind === 'picture' || LINE_GEOMS.has(shape.geom ?? '') || ARROW_GEOMS.has(shape.geom ?? ''));
+    if (flipped) ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
 
     if (shape.kind === 'picture') {
       const img = shape.imageDataUrl ? loadImage(shape.imageDataUrl) : undefined;
@@ -523,7 +634,7 @@ function drawRender(
           shapePath(ctx, shape.geom, w, h);
           ctx.clip();
         }
-        ctx.drawImage(img, -w / 2, -h / 2, w, h);
+        drawCroppedImage(ctx, img, shape.imageCrop, -w / 2, -h / 2, w, h);
       } else {
         ctx.fillStyle = '#E8E4DA';
         ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -550,7 +661,7 @@ function drawRender(
           ctx.save();
           shapePath(ctx, shape.geom, w, h);
           ctx.clip();
-          ctx.drawImage(img, -w / 2, -h / 2, w, h);
+          drawCroppedImage(ctx, img, shape.imageCrop, -w / 2, -h / 2, w, h);
           ctx.restore();
         }
       }
@@ -560,6 +671,7 @@ function drawRender(
         ctx.lineWidth = Math.max(1, (shape.lineWidthPt ?? 1) * pxPerPoint);
         ctx.stroke();
       }
+      if (flipped) ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
       drawShapeText(ctx, shape, w, h, pxPerPoint);
     }
     ctx.restore();
@@ -652,7 +764,7 @@ export function drawPresentationSlide(
   slide: DrawableSlide,
   onImagesReady?: () => void
 ): void {
-  if (slide.render && slide.render.shapes.length > 0) {
+  if (slide.render && (slide.render.shapes.length > 0 || slide.render.backgroundImageDataUrl)) {
     drawRender(ctx, width, height, slide.render, onImagesReady);
   } else {
     drawGladiFormat(ctx, width, height, slide);

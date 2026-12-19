@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawPresentationSlide, fontStackFor } from './slide-render';
+import {
+  clearSlideImageCache,
+  drawPresentationSlide,
+  fontStackFor,
+  slideImageCacheStats,
+  SLIDE_IMAGE_CACHE_MAX_ENTRIES,
+} from './slide-render';
 import type { SlideRender } from './slides';
 
 function fakeCtx() {
@@ -144,5 +150,102 @@ describe('drawPresentationSlide', () => {
     expect(fontStackFor('Times New Roman')).toContain('serif');
     expect(fontStackFor('Calibri')).toContain('sans-serif');
     expect(fontStackFor(undefined)).toContain('Arial');
+  });
+});
+
+describe('temuan pakem PR #22 renderer', () => {
+  class FakeImage {
+    static instances: FakeImage[] = [];
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 1000;
+    naturalHeight = 500;
+    width = 1000;
+    height = 500;
+    removedSrc = false;
+    private currentSrc = '';
+    constructor() {
+      FakeImage.instances.push(this);
+    }
+    set src(value: string) {
+      this.currentSrc = value;
+      if (value) queueMicrotask(() => this.onload?.());
+    }
+    get src() {
+      return this.currentSrc;
+    }
+    removeAttribute(name: string) {
+      if (name === 'src') this.removedSrc = true;
+    }
+  }
+
+  const pictureSlide = (dataUrl: string, extra: object = {}) => ({
+    label: 'Slide 1',
+    title: 'Foto',
+    bullets: [],
+    render: {
+      ...RENDER,
+      shapes: [
+        {
+          kind: 'picture' as const,
+          x: 0,
+          y: 0,
+          w: 12192000,
+          h: 6858000,
+          imageDataUrl: dataUrl,
+          ...extra,
+        },
+      ],
+    },
+  });
+
+  it('cache gambar dibatasi entri, yang lama dilepas, clear antar upload', async () => {
+    FakeImage.instances = [];
+    vi.stubGlobal('Image', FakeImage);
+    try {
+      clearSlideImageCache();
+      const { ctx } = fakeCtx();
+      for (let i = 0; i < SLIDE_IMAGE_CACHE_MAX_ENTRIES + 5; i++) {
+        drawPresentationSlide(ctx, 1280, 720, pictureSlide(`data:image/png;base64,gambar-${i}`));
+      }
+      await Promise.resolve();
+      expect(slideImageCacheStats().entries).toBeLessThanOrEqual(SLIDE_IMAGE_CACHE_MAX_ENTRIES);
+      // Gambar tertua sudah dievakuasi dan bitmapnya dilepas.
+      expect(FakeImage.instances[0].removedSrc).toBe(true);
+      expect(FakeImage.instances[0].src).toBe('');
+
+      clearSlideImageCache();
+      expect(slideImageCacheStats()).toEqual({ entries: 0, bytes: 0 });
+      const last = FakeImage.instances[FakeImage.instances.length - 1];
+      expect(last.removedSrc).toBe(true);
+      expect(last.src).toBe('');
+    } finally {
+      clearSlideImageCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('crop digambar dari rect sumber, flip mencerminkan gambar', async () => {
+    FakeImage.instances = [];
+    vi.stubGlobal('Image', FakeImage);
+    try {
+      clearSlideImageCache();
+      const { ctx, raw } = fakeCtx();
+      const slide = pictureSlide('data:image/png;base64,crop-flip', {
+        flipH: true,
+        imageCrop: { left: 0.25, top: 0.1, right: 0.05, bottom: 0.2 },
+      });
+      drawPresentationSlide(ctx, 1280, 720, slide);
+      await Promise.resolve();
+      await Promise.resolve();
+      drawPresentationSlide(ctx, 1280, 720, slide);
+      expect(raw.scale).toHaveBeenCalledWith(-1, 1);
+      // Sumber 1000x500 dipotong kiri 250, atas 50, lebar 700, tinggi 350.
+      const cropped = raw.drawImage.mock.calls.find((call: unknown[]) => call.length === 9);
+      expect(cropped?.slice(1, 5)).toEqual([250, 50, 700, 350]);
+    } finally {
+      clearSlideImageCache();
+      vi.unstubAllGlobals();
+    }
   });
 });
