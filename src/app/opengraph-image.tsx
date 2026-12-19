@@ -22,8 +22,38 @@ export default function OpenGraphImage() {
           fontFamily: 'sans-serif',
         }}
       >
-        <div style={{ display: 'flex', fontSize: 34, fontWeight: 700, marginBottom: 40 }}>
-          Gladi<span style={{ color: '#C0392B' }}>.</span>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 40 }}>
+          <div style={{ display: 'flex', position: 'relative', width: 72, height: 72, marginRight: 18 }}>
+          <div style={{ position: 'absolute', left: 22.3, top: 6.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 33.8, top: 6.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 45.4, top: 6.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 10.8, top: 18.0, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 10.8, top: 29.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 33.8, top: 29.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 45.4, top: 29.5, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 56.9, top: 29.5, width: 11.5, height: 11.5, background: '#8E2A20' }} />
+          <div style={{ position: 'absolute', left: 10.8, top: 41.0, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 56.9, top: 41.0, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 22.3, top: 52.6, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 33.8, top: 52.6, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 45.4, top: 52.6, width: 11.5, height: 11.5, background: '#123B2E' }} />
+          <div style={{ position: 'absolute', left: 18.7, top: 10.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 30.2, top: 10.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 41.8, top: 10.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 7.2, top: 21.6, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 7.2, top: 33.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 30.2, top: 33.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 41.8, top: 33.1, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 53.3, top: 33.1, width: 10.4, height: 10.4, background: '#C0392B' }} />
+          <div style={{ position: 'absolute', left: 7.2, top: 44.6, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 53.3, top: 44.6, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 18.7, top: 56.2, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 30.2, top: 56.2, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          <div style={{ position: 'absolute', left: 41.8, top: 56.2, width: 10.4, height: 10.4, background: '#1E5B4A' }} />
+          </div>
+          <div style={{ display: 'flex', fontSize: 44, fontWeight: 800 }}>
+            Gladi<span style={{ color: '#C0392B' }}>.</span>
+          </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', fontSize: 76, fontWeight: 800, lineHeight: 1.05 }}>
           SIDANG BESOK?
