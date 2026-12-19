@@ -15,7 +15,11 @@ import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/
 import { cancelRecording, finishRecording, isVoiceSupported, requestMicPermission, speakIndonesian, startRecording, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
 import { resolvePersonaGender } from '@/lib/persona';
 import { autoSendDecision, autoSendRemainingMs, cancelAutoSend, createAutoSendState, recordTranscript, shouldAutoListen, SILENCE_MS } from '@/lib/auto-voice';
-import { Icon, Logo, ModeSelect, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
+import { Icon, Logo, ModeSelect, PersonaAvatar, SiteFooter, SiteHeader } from '@/components/ui';
+import { activeStageIndex, buildSlides, parseSessionMode, SESSION_MODE_KEY } from '@/lib/slides';
+import type { PresentationSlide, SessionMode } from '@/lib/slides';
+import { parsePptx, pptContextText } from '@/lib/pptx';
+import VoxelSession from '@/components/VoxelSession';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
 
@@ -75,6 +79,17 @@ export default function SimulationPage() {
   const sendRef = useRef<(text?: string) => Promise<void>>(async () => {});
   const [transcript, setTranscript] = useState('');
   const [rightTab, setRightTab] = useState<'transkrip' | 'catatan'>('transkrip');
+  // Mode sesi pilihan Arya: presentasi dulu atau langsung tanya jawab.
+  const [sessionMode, setSessionMode] = useState<SessionMode>('presentasi');
+  const [phase, setPhase] = useState<'presentasi' | 'tanyajawab'>('tanyajawab');
+  const [slides, setSlides] = useState<PresentationSlide[]>([]);
+  const [slideIndex, setSlideIndex] = useState(0);
+  // PPT upload mahasiswa. Bila ada, slide-nya menggantikan slide
+  // otomatis naskah dan isinya ikut jadi konteks penguji.
+  const [pptSlides, setPptSlides] = useState<PresentationSlide[]>([]);
+  const [pptFileName, setPptFileName] = useState('');
+  const [isParsingPpt, setIsParsingPpt] = useState(false);
+  const pptInputRef = useRef<HTMLInputElement>(null);
   const [notes, setNotes] = useState('');
   // Input suara utama rekaman + transkrip server. SpeechRecognition
   // hanya cadangan bila MediaRecorder tidak ada.
@@ -88,6 +103,7 @@ export default function SimulationPage() {
       autoVoiceRef.current = false;
     }
     setVoiceSupport(isVoiceSupported());
+    setSessionMode(parseSessionMode(localStorage.getItem(SESSION_MODE_KEY)));
   }, []);
 
   useEffect(() => {
@@ -373,6 +389,33 @@ export default function SimulationPage() {
     }
   };
 
+  const handlePptUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/\.pptx$/i.test(file.name)) {
+      setError('File presentasi harus .pptx. File .ppt lama simpan ulang sebagai .pptx dulu.');
+      return;
+    }
+    setIsParsingPpt(true);
+    setError(null);
+    try {
+      const parsed = await parsePptx(await file.arrayBuffer());
+      setPptSlides(parsed);
+      setPptFileName(file.name);
+      // PPT hanya berguna bila presentasi. Pilihan mode digeser
+      // sekalian, mahasiswa tetap bisa mengubahnya.
+      setSessionMode('presentasi');
+      localStorage.setItem(SESSION_MODE_KEY, 'presentasi');
+    } catch (error) {
+      setPptSlides([]);
+      setPptFileName('');
+      setError((error as { message: string }).message || 'Gagal membaca PPT');
+    } finally {
+      setIsParsingPpt(false);
+    }
+  };
+
   const handleStartSimulation = async () => {
     const validation = validateThesisInput({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy });
     if (!validation.isValid) {
@@ -425,7 +468,19 @@ export default function SimulationPage() {
         { title: thesisTitle, abstract: thesisAbstract, fieldOfStudy, fullContent: thesisFullContent },
         state.mode === 'byok' ? BYOK_CONTEXT_BUDGET : FREE_CONTEXT_BUDGET
       );
-      const initialPrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
+      const builtSlides = pptSlides.length > 0
+        ? pptSlides
+        : buildSlides({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy, fullContent: thesisFullContent });
+      setSlides(builtSlides);
+      setSlideIndex(0);
+      setPhase(sessionMode === 'presentasi' ? 'presentasi' : 'tanyajawab');
+      const basePrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
+      const pptContext = pptSlides.length > 0
+        ? `\n\nMahasiswa mengupload PPT presentasinya. Isi slide-nya:\n${pptContextText(pptSlides)}\nPertanyaanmu harus nyambung dengan isi slide ini, sebut nomor slide bila relevan.`
+        : '';
+      const initialPrompt = sessionMode === 'presentasi'
+        ? `${basePrompt}${pptContext}\n\nMode sesi: mahasiswa presentasi dulu per slide (${builtSlides.map((sl) => sl.title).join(', ')}), lalu tanya jawab. Sambut singkat dan persilakan mahasiswa menjelaskan slide pertama. Selama presentasi, tanggapi penjelasan mahasiswa: sesekali sela dengan SATU pertanyaan tajam tentang slide yang sedang dijelaskan, atau persilakan lanjut ke slide berikut bila penjelasan cukup.`
+        : `${basePrompt}${pptContext}`;
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
       addMessage(userMsg);
       const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
@@ -441,7 +496,10 @@ export default function SimulationPage() {
   };
 
   const handleSendMessage = async (textOverride?: string) => {
-    const text = (textOverride ?? inputMessage).trim();
+    const rawText = (textOverride ?? inputMessage).trim();
+    const text = phase === 'presentasi' && rawText && !rawText.startsWith('Presentasi selesai')
+      ? `[Menjelaskan slide ${slideIndex + 1} dari ${slides.length}: ${slides[slideIndex]?.title || 'Presentasi'}] ${rawText}`
+      : rawText;
     if (!text || !state.currentPersona || state.isLoading) return;
     stopAutoListening();
     stopAudio();
@@ -557,7 +615,7 @@ export default function SimulationPage() {
           Masukkan API Key
         </h3>
         <p className="mt-2 text-sm text-secondary">
-          SidangAI gratis dengan API key OpenRouter kamu sendiri. Buat key di{' '}
+          Gladi gratis dengan API key OpenRouter kamu sendiri. Buat key di{' '}
           <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">
             openrouter.ai/keys
           </a>
@@ -604,12 +662,12 @@ export default function SimulationPage() {
                 onClick={() => handleSelectPersona(persona)}
                 className={`rounded-[10px] border bg-surface p-5 text-left shadow-subtle transition-colors ${
                   state.currentPersona?.id === persona.id
-                    ? 'border-primary bg-[#F2F7FF]'
+                    ? 'border-primary bg-[#EAF2EC]'
                     : 'border-line hover:border-primary'
                 }`}
               >
                 <span className="flex items-center gap-4">
-                  <Monogram name={persona.name} size="lg" tone={i} />
+                  <PersonaAvatar personaId={persona.id} name={persona.name} size="lg" tone={i} />
                   <span>
                     <span className="block font-semibold">{persona.name}</span>
                     <span className="mt-0.5 block text-sm text-secondary">{persona.description}</span>
@@ -656,7 +714,7 @@ export default function SimulationPage() {
 
           <div className="mt-8 rounded-[10px] border border-line bg-surface p-6 shadow-subtle">
             <div className="mb-6 flex items-center gap-4 rounded-[10px] border border-line bg-paper p-4">
-              <Monogram name={state.currentPersona?.name || '?'} size="lg" />
+              <PersonaAvatar personaId={state.currentPersona?.id} name={state.currentPersona?.name || '?'} size="lg" />
               <div>
                 <p className="font-semibold">{state.currentPersona?.name}</p>
                 <p className="text-sm text-secondary">{state.currentPersona?.description}</p>
@@ -753,6 +811,73 @@ export default function SimulationPage() {
                 {formErrors.abstract && <p className="mt-1 text-sm text-danger">{formErrors.abstract}</p>}
               </div>
 
+              <fieldset>
+                <legend className="mb-2 text-sm font-medium">Cara Sidang</legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {([
+                    { id: 'presentasi', title: 'Presentasi + Tanya Jawab', desc: 'Jelaskan slide yang dibuat otomatis dari naskahmu, penguji bisa menyela, lalu tanya jawab penuh.' },
+                    { id: 'langsung', title: 'Langsung Tanya Jawab', desc: 'Tanpa presentasi. Penguji langsung bertanya tentang penelitianmu.' },
+                  ] as const).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={sessionMode === option.id}
+                      onClick={() => { setSessionMode(option.id); localStorage.setItem(SESSION_MODE_KEY, option.id); }}
+                      className={`min-h-[44px] rounded-[10px] border p-4 text-left transition-colors ${sessionMode === option.id ? 'border-primary bg-[#EAF2EC]' : 'border-line bg-surface hover:border-primary'}`}
+                    >
+                      <span className="flex items-center justify-between font-semibold">
+                        {option.title}
+                        {sessionMode === option.id && <Icon name="check" className="h-4 w-4 text-primary" />}
+                      </span>
+                      <span className="mt-1 block text-sm leading-relaxed text-secondary">{option.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <div className="rounded-[10px] border border-dashed border-line p-4">
+                <input
+                  ref={pptInputRef}
+                  type="file"
+                  accept=".pptx"
+                  onChange={handlePptUpload}
+                  className="hidden"
+                />
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => pptInputRef.current?.click()}
+                    disabled={isParsingPpt}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2 font-medium transition-colors hover:border-primary disabled:opacity-50"
+                  >
+                    <Icon name="upload" className="h-4 w-4 text-primary" />
+                    {isParsingPpt ? 'Membaca PPT...' : 'Upload PPT Presentasi (.pptx)'}
+                  </button>
+                  {pptFileName && pptSlides.length > 0 ? (
+                    <div className="mt-3">
+                      <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-success">
+                        <Icon name="check" className="h-4 w-4" />
+                        {pptFileName}
+                      </p>
+                      <p className="mt-1 text-xs text-secondary">
+                        {pptSlides.length} slide terbaca. Slide ini yang tampil di layar proyektor ruang kelas dan jadi bahan pertanyaan penguji.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { setPptSlides([]); setPptFileName(''); }}
+                        className="mt-1 inline-flex min-h-[44px] items-center text-xs font-medium text-danger hover:underline"
+                      >
+                        Hapus PPT, pakai slide otomatis
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-secondary">
+                      Opsional. Tanpa PPT, slide dibuat otomatis dari naskahmu. File dibaca di browser kamu, maksimal 20 MB.
+                    </p>
+                  )}
+                </div>
+              </div>
+
               {state.error && (
                 <p className="rounded-lg border border-danger/40 bg-[#FDECEC] p-3 text-sm text-danger">{state.error}</p>
               )}
@@ -801,6 +926,12 @@ export default function SimulationPage() {
     };
 
     const persona = state.currentPersona;
+    // POV first person: penguji pilihan di tengah, dua penguji lain
+    // mengapit. Suara dan pertanyaan dari penguji tengah.
+    const sideExaminers = DEFAULT_PERSONAS.filter((p) => p.id !== persona?.id).slice(0, 2);
+    const panelExaminers = [sideExaminers[0], persona, sideExaminers[1]].filter(Boolean) as ExaminerPersona[];
+    const currentSlide = slides[slideIndex];
+    const stageActive = activeStageIndex(sessionMode, phase);
     const [personaField, ...personaTraits] = (persona?.description || '').split('•').map((s) => s.trim());
     const stageStatus = isPaused
       ? 'Sesi dijeda'
@@ -842,12 +973,77 @@ export default function SimulationPage() {
       </button>
     );
 
+    // Laptop mahasiswa di latar depan: UI geser slide di atas laptop 3D.
+    const laptopControls = (
+      <div className="flex w-full justify-center sm:justify-end sm:pr-4">
+        <div className="w-full max-w-md">
+          <div className="rounded-t-[10px] border-4 border-b-0 border-[#22262E] bg-[#11141A] p-2 shadow-[0_18px_40px_rgba(0,0,0,0.55)]">
+            <div className="bg-[#FFFDF4] px-3 py-2 text-left">
+              <div key={`laptop-${phase}-${slideIndex}`} className="laptop-slide slide-swap">
+                <p className="truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-secondary">
+                  {phase === 'presentasi' && currentSlide ? `Laptop kamu, slide ${slideIndex + 1} dari ${slides.length}` : 'Laptop kamu'}
+                </p>
+                <p className="mt-0.5 line-clamp-1 text-sm font-bold text-ink">
+                  {phase === 'presentasi' && currentSlide ? currentSlide.title : thesisTitle}
+                </p>
+                {phase === 'presentasi' && currentSlide && currentSlide.bullets.length > 0 && (
+                  <p className="mt-0.5 line-clamp-1 text-[11px] text-secondary">{currentSlide.bullets[0]}</p>
+                )}
+              </div>
+              {phase === 'presentasi' && slides.length > 0 ? (
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    onClick={() => setSlideIndex((i) => Math.max(0, i - 1))}
+                    disabled={slideIndex === 0 || state.isLoading}
+                    aria-label="Slide sebelum"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-md border border-line bg-surface px-2 py-2 text-sm font-medium text-ink disabled:opacity-40"
+                  >
+                    <Icon name="arrow-left" className="h-4 w-4" />
+                    Sebelum
+                  </button>
+                  <span className="min-w-[52px] text-center font-mono text-sm tabular-nums text-secondary">
+                    {slideIndex + 1} / {slides.length}
+                  </span>
+                  {slideIndex < slides.length - 1 ? (
+                    <button
+                      onClick={() => setSlideIndex((i) => Math.min(slides.length - 1, i + 1))}
+                      disabled={state.isLoading}
+                      aria-label="Slide berikut"
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-md bg-primary px-2 py-2 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-40"
+                    >
+                      Berikut
+                      <Icon name="arrow-right" className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => { setPhase('tanyajawab'); void handleSendMessage('Presentasi selesai. Silakan mulai sesi tanya jawab.'); }}
+                      disabled={state.isLoading}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md bg-danger px-2 py-2 text-sm font-medium text-white disabled:opacity-40"
+                    >
+                      Selesai, tanya jawab
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 flex min-h-[44px] items-center text-xs text-secondary">
+                  Presentasi selesai. Fokus jawab pertanyaan penguji.
+                </p>
+              )}
+            </div>
+          </div>
+          {/* Basis laptop dan meja mahasiswa */}
+          <div className="mx-auto h-2.5 w-[108%] max-w-none -translate-x-[4%] rounded-b-md bg-[#22262E]" aria-hidden="true" />
+          <div className="mx-auto mt-1 h-2 w-3/4 bg-[#3E2C20]" aria-hidden="true" />
+        </div>
+      </div>
+    );
+
     return (
       <div className="min-h-screen bg-paper text-ink">
         {/* Session header, chrome Swiss Editorial */}
         <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
           <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-            <Link href="/" aria-label="SidangAI beranda" className="inline-flex min-h-[44px] items-center">
+            <Link href="/" aria-label="Gladi beranda" className="inline-flex min-h-[44px] items-center">
               <Logo />
             </Link>
             <div className="flex items-center gap-3 sm:gap-5">
@@ -865,14 +1061,14 @@ export default function SimulationPage() {
           {/* Tahap sidang sebagai chip, tidak menenggelamkan panggung */}
           <ol className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Tahap sidang">
             {STAGES.map((stage, i) => {
-              const status = i < 2 ? 'done' : i === 2 ? 'active' : 'upcoming';
+              const status = i < stageActive ? 'done' : i === stageActive ? 'active' : 'upcoming';
               return (
                 <li
                   key={stage}
                   aria-current={status === 'active' ? 'step' : undefined}
                   className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
                     status === 'active'
-                      ? 'border-primary bg-[#F2F7FF] font-semibold text-primary'
+                      ? 'border-primary bg-[#EAF2EC] font-semibold text-primary'
                       : status === 'done'
                         ? 'border-line bg-surface text-secondary'
                         : 'border-line bg-surface text-muted'
@@ -902,32 +1098,114 @@ export default function SimulationPage() {
                     </span>
                   </div>
 
-                  {/* Tile penguji */}
-                  <div className="flex flex-1 flex-col items-center justify-center px-4 pb-64 pt-2 text-center sm:pb-40">
-                    <span
-                      className={`rounded-full ${
-                        isSpeaking ? 'ring-4 ring-primary/70 motion-safe:animate-pulse' : 'ring-1 ring-white/20'
-                      }`}
-                    >
-                      <Monogram name={persona?.name || '?'} size="xl" />
-                    </span>
-                    <p className="mt-4 text-lg font-semibold text-white">{persona?.name}</p>
-                    <p className="text-sm text-white/60">
-                      {personaField}
-                      {personaTraits[0] ? ` • ${personaTraits[0]}` : ''}
-                    </p>
-                    <p className="mt-3 min-h-[24px] text-sm text-white/75" aria-live="polite">
-                      {isSpeaking && 'Penguji berbicara...'}
+                  {/* Ruang kelas first person: dari kursi mahasiswa
+                      menghadap layar proyektor, meja tiga penguji,
+                      laptop sendiri di latar depan buat geser slide. */}
+                  <VoxelSession
+                    examiners={panelExaminers.map((e) => ({ id: e.id, name: e.name }))}
+                    mainIndex={Math.max(0, panelExaminers.findIndex((e) => e.id === persona?.id))}
+                    slide={{
+                      label: phase === 'presentasi' && currentSlide ? `Slide ${slideIndex + 1} dari ${slides.length}` : 'Ruang Sidang',
+                      title: phase === 'presentasi' && currentSlide ? currentSlide.title : thesisTitle,
+                      bullets: phase === 'presentasi' && currentSlide ? currentSlide.bullets.slice(0, 4) : ['Sesi tanya jawab. Jawab pertanyaan penguji dengan mic atau teks.'],
+                    }}
+                    speaking={isSpeaking}
+                    listening={isListening}
+                    controls={laptopControls}
+                    fallback={(
+                  <div className="relative flex flex-1 flex-col px-3 pb-[430px] pt-1 sm:px-6 sm:pb-[340px]">
+                    {/* Dinding kelas hijau papan tulis, lantai kayu */}
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-[74%] bg-[#173F33]" aria-hidden="true" />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[26%] bg-[#4A3524]" aria-hidden="true" />
+                    {/* Papan tulis kapur di sisi dinding */}
+                    <div className="pointer-events-none absolute left-3 top-16 hidden w-24 border-2 border-[#0E2A21] bg-[#1E5B4A] px-2 py-2 text-[10px] leading-relaxed text-white/70 lg:block" aria-hidden="true">
+                      SIDANG
+                      <br />
+                      SKRIPSI
+                      <br />
+                      <span className="text-white/40">gladi dulu</span>
+                    </div>
+                    <div className="pointer-events-none absolute right-3 top-16 hidden w-24 border-2 border-[#0E2A21] bg-[#F7F2E4] px-2 py-2 text-[10px] leading-relaxed text-secondary lg:block" aria-hidden="true">
+                      JADWAL
+                      <br />
+                      Ruang 3.2
+                      <br />
+                      <span className="text-danger">hari ini</span>
+                    </div>
+
+                    {/* Layar proyektor */}
+                    <div className="relative z-10 mx-auto w-full max-w-2xl">
+                      <div className="mx-auto h-2 w-40 bg-[#0E2A21]" aria-hidden="true" />
+                      <div className="relative border-x-4 border-b-4 border-[#0E2A21] bg-[#FFFDF4] px-4 py-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.45)] sm:px-6 sm:py-4">
+                        <div className="projector-glow pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,244,200,0.35),transparent_70%)]" aria-hidden="true" />
+                        <div key={`${phase}-${slideIndex}`} className="slide-swap relative">
+                          <p className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary">
+                            <span>{phase === 'presentasi' && currentSlide ? `Slide ${slideIndex + 1} dari ${slides.length}` : 'Ruang Sidang'}</span>
+                            {phase === 'presentasi' && currentSlide && (
+                              <span className="normal-case tracking-normal">
+                                {currentSlide.source === 'ppt' ? 'Dari PPT kamu' : currentSlide.source === 'dokumen' ? 'Dari naskahmu' : 'Dari judul dan abstrak'}
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-1 line-clamp-2 text-lg font-bold leading-snug text-ink sm:text-2xl">
+                            {phase === 'presentasi' && currentSlide ? currentSlide.title : thesisTitle}
+                          </p>
+                          {phase === 'presentasi' && currentSlide && currentSlide.bullets.length > 0 && (
+                            <ul className="mt-2 space-y-1.5">
+                              {currentSlide.bullets.slice(0, 4).map((bullet, i) => (
+                                <li key={i} className="line-clamp-2 flex gap-2 text-xs leading-relaxed text-secondary sm:text-sm">
+                                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 bg-danger" aria-hidden="true" />
+                                  {bullet}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {phase !== 'presentasi' && (
+                            <p className="mt-2 text-xs text-secondary sm:text-sm">Sesi tanya jawab. Jawab pertanyaan penguji dengan mic atau teks.</p>
+                          )}
+                        </div>
+                      </div>
+                      {/* Berkas cahaya proyektor */}
+                      <div className="pointer-events-none mx-auto h-6 w-3/4 bg-[linear-gradient(to_bottom,rgba(255,244,200,0.18),transparent)] [clip-path:polygon(18%_0,82%_0,100%_100%,0_100%)]" aria-hidden="true" />
+                    </div>
+
+                    {/* Tiga penguji di balik meja */}
+                    <div className="relative z-10 -mt-2 grid grid-cols-3 items-end gap-2 sm:gap-4">
+                      {panelExaminers.map((examiner) => {
+                        const isMain = examiner.id === persona?.id;
+                        return (
+                          <div key={examiner.id} className={`flex flex-col items-center text-center ${isMain ? '' : 'opacity-85'}`}>
+                            <span className={`rounded-full bg-[#F7F2E4] ${isMain && isSpeaking ? 'ring-4 ring-danger/80 motion-safe:animate-pulse' : isMain ? 'ring-2 ring-white/70' : 'ring-1 ring-white/25'}`}>
+                              <PersonaAvatar personaId={examiner.id} name={examiner.name} size={isMain ? 'xl' : 'lg'} />
+                            </span>
+                            <span className={`mt-2 max-w-full truncate border px-2 py-1 text-[11px] font-semibold sm:text-xs ${isMain ? 'border-white bg-white text-ink' : 'border-white/30 bg-black/45 text-white'}`}>
+                              {examiner.name}
+                            </span>
+                            <span className="mt-1 hidden max-w-full truncate text-[11px] text-white/60 sm:block">
+                              {examiner.description.split('•')[0]}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {/* Meja penguji, perspektif dari kursi mahasiswa */}
+                    <div className="relative z-10 mx-auto mt-2 h-8 w-full max-w-2xl bg-[#5B4030] [transform:perspective(400px)_rotateX(38deg)]" aria-hidden="true" />
+                    <p className="relative z-10 mt-2 min-h-[24px] text-center text-sm text-white/85" aria-live="polite">
+                      {isSpeaking && `${persona?.name} berbicara...`}
                       {state.isLoading && !isSpeaking && 'Penguji berpikir...'}
                       {isListening && 'Mendengarkan, bicara sekarang...'}
                       {isTranscribing && 'Mentranskrip jawaban...'}
                       {isPaused && !isListening && 'Sesi dijeda'}
+                      {!isSpeaking && !state.isLoading && !isListening && !isTranscribing && !isPaused && phase === 'presentasi' && 'Jelaskan slide ini dengan mic atau teks, geser slide dari laptopmu.'}
                     </p>
+
                   </div>
+                    )}
+                  />
 
                   {/* Kartu pertanyaan overlay */}
-                  <div className="absolute bottom-[104px] left-3 right-3 sm:left-4 sm:right-auto sm:max-w-xl">
-                    <div className="rounded-[10px] bg-white p-4 shadow-lg sm:p-5">
+                  <div className="absolute bottom-[168px] left-3 right-3 z-30 sm:bottom-[148px] sm:left-4 sm:right-auto sm:max-w-md">
+                    <div className="rounded-[10px] bg-white p-3 shadow-lg sm:p-4">
                       <p className="text-xs font-medium text-muted">
                         {assistantMessages.length > 0
                           ? `Pertanyaan ${assistantMessages.length}`
@@ -935,7 +1213,7 @@ export default function SimulationPage() {
                             ? 'Pertanyaan gagal dimuat'
                             : 'Menunggu pertanyaan pertama'}
                       </p>
-                      <p className="mt-1 text-base font-medium leading-snug text-ink sm:text-lg">
+                      <p className="mt-1 text-sm font-medium leading-snug text-ink sm:text-base">
                         {currentQuestion ||
                           (state.error
                             ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah panggung, lalu coba lagi.'
@@ -960,7 +1238,7 @@ export default function SimulationPage() {
 
                   {/* Tile peserta */}
                   <div
-                    className={`absolute bottom-[104px] right-3 hidden w-[132px] rounded-[10px] bg-[#1B1E24] p-3 text-center sm:right-4 md:block ${
+                    className={`absolute bottom-[250px] right-3 z-30 hidden w-[132px] rounded-[10px] bg-[#1B1E24] p-3 text-center sm:right-4 md:block ${
                       isListening ? 'ring-2 ring-success' : 'ring-1 ring-white/15'
                     }`}
                   >
@@ -1068,7 +1346,7 @@ export default function SimulationPage() {
                         : 'Browser ini tidak mendukung input suara. Jawab dengan teks, atau buka di Chrome.'}
                 </p>
                 {autoCountdownMs !== null && (
-                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-[#F2F7FF] p-3" role="status">
+                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-[#EAF2EC] p-3" role="status">
                     <p className="text-sm font-medium text-ink">
                       Mengirim jawaban dalam {(autoCountdownMs / 1000).toFixed(1).replace('.', ',')} detik.
                       Lanjut bicara untuk menambah.
@@ -1113,7 +1391,7 @@ export default function SimulationPage() {
                       setInputMessage(e.target.value);
                     }}
                     onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                    placeholder="Atau ketik jawaban Anda..."
+                    placeholder={phase === 'presentasi' ? 'Ketik penjelasan slide ini...' : 'Atau ketik jawaban Anda...'}
                     aria-label="Jawaban teks"
                     disabled={state.isLoading || isPaused}
                     className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-line px-4 py-3 focus:border-primary focus:outline-none disabled:opacity-60"
@@ -1132,7 +1410,7 @@ export default function SimulationPage() {
               {/* Topik dan fokus */}
               <div className="mt-4 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2">
                 <div className="flex gap-3 bg-surface p-5">
-                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF2EC] text-primary">
                     <Icon name="book" className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
@@ -1142,7 +1420,7 @@ export default function SimulationPage() {
                   </div>
                 </div>
                 <div className="flex gap-3 bg-surface p-5">
-                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF2EC] text-primary">
                     <Icon name="clock" className="h-5 w-5" />
                   </span>
                   <div>
@@ -1192,7 +1470,7 @@ export default function SimulationPage() {
                         return (
                           <div key={msg.id} className="flex gap-3">
                             {isAssistant ? (
-                              <Monogram name={persona?.name || '?'} size="sm" />
+                              <PersonaAvatar personaId={persona?.id} name={persona?.name || '?'} size="sm" />
                             ) : (
                               <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-white">
                                 A
@@ -1239,7 +1517,7 @@ export default function SimulationPage() {
 
               <div className="rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
                 <h2 className="flex items-center gap-2 font-semibold">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF2EC] text-primary">
                     <Icon name="chart" className="h-4 w-4" />
                   </span>
                   Progres Sesi
@@ -1267,14 +1545,14 @@ export default function SimulationPage() {
               <div className="rounded-[10px] border border-line bg-surface p-5 shadow-subtle">
                 <h2 className="text-base font-semibold">Daftar Penguji</h2>
                 <div className="mt-3 space-y-2">
-                  {allPersonas.slice(0, 3).map((p, i) => (
+                  {panelExaminers.map((p, i) => (
                     <div
                       key={p.id}
                       className={`flex items-center gap-3 rounded-[10px] border bg-surface p-3 ${
-                        p.id === persona?.id ? 'border-primary bg-[#F2F7FF]' : 'border-line'
+                        p.id === persona?.id ? 'border-primary bg-[#EAF2EC]' : 'border-line'
                       }`}
                     >
-                      <Monogram name={p.name} tone={i} />
+                      <PersonaAvatar personaId={p.id} name={p.name} tone={i} />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold">{p.name}</p>
                         <p className="truncate text-xs text-secondary">{p.description.split('•')[0]}</p>
@@ -1357,7 +1635,7 @@ export default function SimulationPage() {
           <div className="mt-8 grid gap-6 lg:grid-cols-3">
             <div className="lg:col-span-1">
               <div className="rounded-[10px] border border-line bg-surface p-6 text-center shadow-subtle lg:sticky lg:top-24">
-                <Monogram name={state.currentPersona?.name || '?'} size="lg" />
+                <PersonaAvatar personaId={state.currentPersona?.id} name={state.currentPersona?.name || '?'} size="lg" />
                 <p className="mt-3 text-sm text-secondary">{state.currentPersona?.name}</p>
 
                 <div className="relative mx-auto mt-5 h-32 w-32">
@@ -1365,7 +1643,7 @@ export default function SimulationPage() {
                     <circle cx="64" cy="64" r="56" stroke="#E5E5E3" strokeWidth="8" fill="none" />
                     <circle
                       cx="64" cy="64" r="56"
-                      stroke="#1769FF"
+                      stroke="#1E5B4A"
                       strokeWidth="8"
                       fill="none"
                       strokeLinecap="round"

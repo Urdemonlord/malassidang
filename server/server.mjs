@@ -1,4 +1,4 @@
-// SidangAI free-mode engine. Node stdlib only, no external dependencies.
+// Gladi free-mode engine. Node stdlib only, no external dependencies.
 // Public route (nginx): https://api.meowlabs.id/sidang/chat -> POST /chat here.
 // Upstream: 9Router on the same host. The server key never leaves this process.
 
@@ -11,6 +11,7 @@ export const MAX_MESSAGES = 40;
 export const MAX_TOTAL_CHARS = 24000;
 export const RATE_LIMIT_PER_HOUR = 40;
 export const ALLOWED_ORIGINS = new Set([
+  'https://gladi.meowlabs.id',
   'https://sidangah.meowlabs.id',
   'http://localhost:3000',
 ]);

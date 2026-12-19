@@ -1,9 +1,9 @@
-# SidangAI Robots.txt
+# Gladi Robots.txt
 User-agent: *
 Allow: /
 
 # Sitemap
-Sitemap: https://sidangah.meowlabs.id/sitemap.xml
+Sitemap: https://gladi.meowlabs.id/sitemap.xml
 
 # Disallow admin/private paths
 Disallow: /api/

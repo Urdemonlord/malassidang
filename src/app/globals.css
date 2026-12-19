@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8f8f6;
+  --background: #F7F2E4;
   --foreground: #111111;
 }
 
@@ -19,12 +19,12 @@ body {
 }
 
 ::selection {
-  background: #1769ff;
+  background: #1E5B4A;
   color: #fff;
 }
 
 :focus-visible {
-  outline: 2px solid #1769ff;
+  outline: 2px solid #1E5B4A;
   outline-offset: 2px;
 }
 
@@ -69,11 +69,96 @@ textarea::placeholder {
   animation: wave-bar 0.9s ease-in-out infinite;
 }
 
+/* Hero: reveal tipografi per baris, lalu frame ruang sidang membesar.
+   Keadaan dasar adalah keadaan akhir, animasi hanya dari keadaan awal.
+   Total di bawah 1,5 detik. CTA tidak ikut dianimasikan. */
+@keyframes hero-line-rise {
+  from {
+    transform: translateY(110%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.hero-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.06em;
+  margin-bottom: -0.06em;
+}
+.hero-line > span {
+  display: block;
+  white-space: nowrap;
+  animation: hero-line-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hero-frame-expand {
+  from {
+    clip-path: inset(7% 16%);
+    transform: translateY(24px);
+    opacity: 0.35;
+  }
+  to {
+    clip-path: inset(0 0);
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.hero-frame {
+  animation: hero-frame-expand 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.4s both;
+}
+@media (max-width: 640px) {
+  @keyframes hero-frame-expand {
+    from {
+      clip-path: inset(5% 7%);
+      transform: translateY(16px);
+      opacity: 0.35;
+    }
+    to {
+      clip-path: inset(0 0);
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+}
+
+/* Ruang kelas sesi: slide bergeser di proyektor dan laptop,
+   proyektor menyala lembut. */
+@keyframes slide-swap {
+  from {
+    transform: translateX(18px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+.slide-swap {
+  animation: slide-swap 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes projector-glow {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+.projector-glow {
+  animation: projector-glow 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .wave-bar {
+  .wave-bar,
+  .hero-line > span,
+  .hero-frame,
+  .slide-swap,
+  .projector-glow {
     animation: none;
   }
   *,
@@ -95,3 +180,4 @@ textarea::placeholder {
     overflow-x: clip;
   }
 }
+

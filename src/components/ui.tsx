@@ -9,12 +9,12 @@ export function initials(name: string): string {
 }
 
 const MONOGRAM_TONES = [
-  'bg-[#EAF1FF] text-[#0954DB]',
+  'bg-[#EAF2EC] text-[#17473A]',
   'bg-[#E9F6F0] text-[#177A4C]',
   'bg-[#FFF4DE] text-[#9A6A00]',
   'bg-[#F1F1EF] text-[#44464F]',
   'bg-[#FDECEC] text-[#B42323]',
-  'bg-[#EAF1FF] text-[#0954DB]',
+  'bg-[#EAF2EC] text-[#17473A]',
 ];
 
 export function Monogram({
@@ -39,6 +39,49 @@ export function Monogram({
     >
       {initials(name)}
     </span>
+  );
+}
+
+// Gambar profil voxel untuk enam persona bawaan, selaras adegan voxel
+// di landing. Persona custom tetap monogram inisial.
+const PERSONA_PROFILE_IDS = new Set([
+  'prof-hardono',
+  'bu-sari',
+  'pak-wijaya',
+  'bu-ratna',
+  'pak-ahmad',
+  'bu-maya',
+]);
+
+export function PersonaAvatar({
+  personaId,
+  name,
+  size = 'md',
+  tone = 0,
+}: {
+  personaId?: string | null;
+  name: string;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  tone?: number;
+}) {
+  if (!personaId || !PERSONA_PROFILE_IDS.has(personaId)) {
+    return <Monogram name={name} size={size} tone={tone} />;
+  }
+  const sizes = {
+    sm: 'h-9 w-9',
+    md: 'h-11 w-11',
+    lg: 'h-14 w-14',
+    xl: 'h-24 w-24',
+  };
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- SVG statis lokal, tanpa optimasi next/image untuk static export
+    <img
+      src={`/personas/${personaId}.svg`}
+      alt={`Gambar profil ${name}`}
+      width={240}
+      height={240}
+      className={`inline-block shrink-0 rounded-full object-cover ring-1 ring-black/10 ${sizes[size]}`}
+    />
   );
 }
 
@@ -162,7 +205,7 @@ export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex items-center gap-3">
       <span className="text-[22px] font-bold tracking-tight text-ink">
-        Sidang<span className="text-primary">AI</span>
+        Gladi<span className="text-danger">.</span>
       </span>
       {!compact && (
         <span className="hidden border-l border-line pl-3 text-[11px] leading-tight text-secondary sm:block">
@@ -186,9 +229,9 @@ const NAV = [
 
 export function SiteHeader({ active }: { active?: string }) {
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
+    <header className="sticky top-0 z-40 border-b border-line bg-paper">
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-        <Link href="/" aria-label="SidangAI beranda" className="inline-flex min-h-[44px] items-center">
+        <Link href="/" aria-label="Gladi beranda" className="inline-flex min-h-[44px] items-center">
           <Logo />
         </Link>
         <nav className="hidden items-center gap-7 text-sm text-secondary lg:flex" aria-label="Utama">
@@ -208,10 +251,9 @@ export function SiteHeader({ active }: { active?: string }) {
         </nav>
         <Link
           href="/simulation"
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-black"
+          className="inline-flex min-h-[44px] items-center bg-ink px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-black"
         >
           Mulai Sekarang
-          <Icon name="arrow-right" className="h-4 w-4" />
         </Link>
       </div>
       <nav
@@ -252,7 +294,7 @@ export function SiteFooter() {
           <Link href="/terms" className="inline-flex min-h-[44px] items-center px-2 hover:text-ink">Syarat</Link>
         </nav>
         <p className="text-sm text-muted">
-          © {new Date().getFullYear()} SidangAI. Dibuat oleh{' '}
+          © {new Date().getFullYear()} Gladi. Dibuat oleh{' '}
           <a href="https://meowlabs.id" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-secondary underline-offset-4 hover:underline">
             Meow Labs
           </a>
@@ -319,7 +361,7 @@ export function ModeSelect({
             onClick={() => onChange(option.value)}
             className={`min-h-[44px] rounded-[10px] border p-4 text-left transition-colors ${
               mode === option.value
-                ? 'border-primary bg-[#F2F7FF]'
+                ? 'border-primary bg-[#EAF2EC]'
                 : 'border-line hover:border-primary'
             }`}
           >

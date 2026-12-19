@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { DEFAULT_PERSONAS } from '@/lib/config';
-import { Icon, Monogram, SiteFooter, SiteHeader } from '@/components/ui';
+import { Icon, Monogram, PersonaAvatar, SiteFooter, SiteHeader } from '@/components/ui';
+import VoxelHero from '@/components/VoxelHero';
 
 const features = [
   {
@@ -46,7 +47,7 @@ const features = [
 
 const honestFacts = [
   { value: 'Gratis', label: 'Tanpa API key, mesin Meow Labs' },
-  { value: 'Tanpa akun', label: 'Tidak ada pendaftaran di SidangAI' },
+  { value: 'Tanpa akun', label: 'Tidak ada pendaftaran di Gladi' },
   { value: 'Lokal', label: 'Data tersimpan di browser kamu' },
   { value: '6 persona', label: 'Karakter penguji siap pakai' },
 ];
@@ -61,7 +62,7 @@ const apiKeySteps = [
   { title: 'Buat API key', desc: 'Klik tombol Create Key untuk membuat key baru.', link: '' },
   { title: 'Salin API key', desc: 'Key dimulai dengan sk-or-. Simpan di tempat aman.', link: '' },
   {
-    title: 'Pakai di SidangAI',
+    title: 'Pakai di Gladi',
     desc: 'Tempel key saat diminta di halaman Simulasi. Key hanya tersimpan di browser kamu.',
     link: '',
   },
@@ -69,14 +70,14 @@ const apiKeySteps = [
 
 const faqs = [
   {
-    question: 'Apa itu SidangAI?',
+    question: 'Apa itu Gladi?',
     answer:
-      'SidangAI adalah alat latihan sidang skripsi dan tesis. AI berperan sebagai dosen penguji. Kamu menjawab lewat suara atau teks. Di akhir sesi kamu menerima evaluasi.',
+      'Gladi adalah alat latihan sidang skripsi dan tesis. AI berperan sebagai dosen penguji. Kamu menjawab lewat suara atau teks. Di akhir sesi kamu menerima evaluasi.',
   },
   {
-    question: 'Apakah SidangAI gratis?',
+    question: 'Apakah Gladi gratis?',
     answer:
-      'Gratis. Mode bawaan memakai mesin Meow Labs, tanpa API key, dengan batas pemakaian per jam dan model yang dipilih server. Kalau mau memilih model sendiri, pakai API key OpenRouter kamu. SidangAI tidak memungut biaya dan tidak punya akun berbayar.',
+      'Gratis. Mode bawaan memakai mesin Meow Labs, tanpa API key, dengan batas pemakaian per jam dan model yang dipilih server. Kalau mau memilih model sendiri, pakai API key OpenRouter kamu. Gladi tidak memungut biaya dan tidak punya akun berbayar.',
   },
   {
     question: 'Apakah saya harus punya API key?',
@@ -100,110 +101,125 @@ const faqs = [
   },
 ];
 
-function SimulationPreview() {
-  const examiners = DEFAULT_PERSONAS.slice(0, 3);
+function WaveBars({ heights, className = 'bg-primary' }: { heights: number[]; className?: string }) {
   return (
-    <div className="rounded-xl border border-line bg-surface shadow-subtle" aria-label="Pratinjau antarmuka simulasi">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <span className="text-sm font-bold text-ink">
-          Sidang<span className="text-primary">AI</span>
-        </span>
-        <span className="flex items-center gap-3 text-xs text-secondary">
-          Sesi berlangsung
-          <span className="font-mono tabular-nums text-ink">12:36</span>
-          <span className="rounded-md bg-danger px-2.5 py-1 font-medium text-white">Akhiri</span>
-        </span>
-      </div>
-      <div className="grid gap-4 p-4 sm:grid-cols-[180px_1fr]">
-        <div className="space-y-2">
-          {examiners.map((persona, i) => (
-            <div
-              key={persona.id}
-              className={`rounded-[10px] border p-3 ${i === 0 ? 'border-primary bg-[#F2F7FF]' : 'border-line'}`}
-            >
-              <Monogram name={persona.name} size="sm" tone={i} />
-              <p className="mt-2 text-[13px] font-semibold leading-tight text-ink">{persona.name}</p>
-              <p className="mt-0.5 line-clamp-1 text-[11px] text-secondary">
-                {persona.description.split('•')[0]}
-              </p>
-              {i === 0 && (
-                <div className="mt-2 flex h-4 items-center gap-[3px]" aria-hidden="true">
-                  {[10, 16, 8, 14, 6, 12, 9].map((h, j) => (
-                    <span key={j} className="w-[3px] rounded bg-primary" style={{ height: h }} />
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-          <div className="rounded-[10px] border border-line p-3">
-            <p className="text-[11px] text-muted">Tingkat Kesulitan</p>
-            <div className="mt-2 flex items-center gap-1" aria-hidden="true">
-              <span className="h-1.5 flex-1 rounded bg-primary" />
-              <span className="h-1.5 flex-1 rounded bg-primary" />
-              <span className="h-1.5 flex-1 rounded bg-primary" />
-              <span className="h-1.5 flex-1 rounded bg-line" />
-              <span className="h-1.5 flex-1 rounded bg-line" />
-            </div>
-            <p className="mt-1.5 text-right text-[11px] text-secondary">Menengah</p>
-          </div>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="rounded-[10px] border border-line bg-paper p-4">
-            <p className="text-xs text-muted">Prof. Hardono, Ph.D.</p>
-            <p className="mt-1.5 text-lg font-medium leading-snug text-ink">
-              Jelaskan alasan pemilihan metode penelitianmu.
-            </p>
-            <div className="mt-4 flex items-center justify-between">
-              <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
-                {[8, 18, 24, 12, 20, 9, 15, 22, 11, 17, 7, 13].map((h, j) => (
-                  <span key={j} className="w-[3px] rounded bg-primary" style={{ height: h }} />
-                ))}
-              </div>
-              <span className="font-mono text-xl tabular-nums text-ink">00:42</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white">
-              <Icon name="mic" />
-            </span>
-            {[
-              { icon: 'mic-off' as const, label: 'Mute' },
-              { icon: 'pause' as const, label: 'Jeda' },
-              { icon: 'stop' as const, label: 'Selesai' },
-            ].map((control) => (
-              <span
-                key={control.label}
-                className="flex flex-col items-center gap-1 rounded-[10px] border border-line px-3 py-2 text-[11px] text-secondary"
-              >
-                <Icon name={control.icon} className="h-4 w-4" />
-                {control.label}
-              </span>
-            ))}
-          </div>
-          <div className="rounded-[10px] border border-line p-3">
-            <p className="text-[11px] text-muted">Topik Saat Ini</p>
-            <p className="mt-0.5 text-sm font-medium text-ink">Metodologi Penelitian</p>
-          </div>
-        </div>
-      </div>
+    <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
+      {heights.map((h, j) => (
+        <span
+          key={j}
+          className={`w-[3px] ${className}`}
+          style={{ height: h }}
+        />
+      ))}
     </div>
   );
 }
 
-function SectionHeading({
-  index,
-  label,
-  note,
-}: {
-  index: string;
-  label: string;
-  note: string;
-}) {
+function SessionPreview() {
+  const [lead, ...others] = DEFAULT_PERSONAS.slice(0, 3);
+  const leadField = lead.description.split('\u2022')[0].trim();
   return (
-    <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 border-t border-ink pt-4">
-      <span className="text-lg font-bold tabular-nums">{index}</span>
-      <h2 className="text-xs font-semibold uppercase tracking-[0.14em]">{label}</h2>
-      <p className="ml-auto text-sm text-secondary">{note}</p>
+    <figure className="hero-frame overflow-hidden border-2 border-ink bg-ink text-white">
+      <div className="flex items-center justify-between gap-3 border-b border-white/15 px-4 py-3 sm:px-5">
+        <figcaption className="text-sm font-semibold text-white/80">
+          Pratinjau ruang sidang
+        </figcaption>
+        <span className="flex items-center gap-2 text-xs text-white/70">
+          <span className="hidden border border-white/25 px-2 py-1 sm:inline">Tahap: Pendalaman</span>
+          <span className="hidden bg-danger px-2.5 py-1 font-medium text-white sm:inline">
+            Akhiri Sesi
+          </span>
+        </span>
+      </div>
+
+      <div aria-hidden="true" className="grid min-w-0 gap-3 p-3 sm:p-4 lg:grid-cols-[1fr_300px]">
+        {/* Tile penguji utama */}
+        <div className="relative flex min-h-[320px] min-w-0 flex-col justify-between bg-[#1B1B1B] p-5 ring-2 ring-primary sm:min-h-[380px] sm:p-7">
+          <div className="flex items-start justify-between gap-3">
+            <span className="bg-primary px-2.5 py-1 text-xs font-medium text-white">
+              Berbicara
+            </span>
+            <WaveBars heights={[8, 18, 24, 12, 20, 9, 15, 22, 11, 17, 7, 13]} />
+          </div>
+          <div className="flex flex-col items-center py-6 text-center">
+            <PersonaAvatar personaId={lead.id} name={lead.name} size="xl" tone={0} />
+            <p className="mt-4 text-xl font-semibold leading-tight sm:text-2xl">{lead.name}</p>
+            <p className="mt-1 text-sm text-white/60">{leadField}</p>
+          </div>
+          <div className="bg-surface p-4 text-ink sm:p-5">
+            <p className="text-sm font-medium text-muted">
+              Pertanyaan penguji
+            </p>
+            <p className="mt-1.5 text-base font-medium leading-snug sm:text-lg">
+              Jelaskan alasan pemilihan metode penelitianmu. Apa kelemahannya dibanding metode
+              lain?
+            </p>
+          </div>
+        </div>
+
+        {/* Kolom samping: Kamu + penguji lain */}
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
+          <div className="flex flex-col justify-between bg-[#1B1B1B] p-4">
+            <div className="flex items-center justify-between">
+              <Monogram name="Kamu" size="md" tone={3} />
+              <span className="border border-white/25 px-2 py-0.5 text-[11px] text-white/80">
+                Mendengarkan
+              </span>
+            </div>
+            <div className="mt-6">
+              <p className="font-semibold">Kamu</p>
+              <p className="text-xs text-white/60">Jawab dengan suara atau teks</p>
+            </div>
+          </div>
+          {others.map((persona, i) => (
+            <div key={persona.id} className="flex flex-col justify-between bg-[#1B1B1B] p-4">
+              <PersonaAvatar personaId={persona.id} name={persona.name} size="md" tone={i + 1} />
+              <div className="mt-6">
+                <p className="font-semibold leading-tight">{persona.name}</p>
+                <p className="mt-0.5 line-clamp-1 text-xs text-white/60">
+                  {persona.description.split('\u2022')[0].trim()}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Bar kontrol */}
+      <div
+        aria-hidden="true"
+        className="flex flex-wrap items-center justify-center gap-2 border-t border-white/15 px-4 py-3 sm:gap-3"
+      >
+        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-white">
+          <Icon name="mic" />
+        </span>
+        {[
+          { icon: 'mic-off' as const, label: 'Mute' },
+          { icon: 'pause' as const, label: 'Jeda' },
+          { icon: 'refresh' as const, label: 'Ulangi' },
+          { icon: 'message' as const, label: 'Penjelasan' },
+        ].map((control) => (
+          <span
+            key={control.label}
+            className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 border border-white/20 px-3 py-1.5 text-[11px] text-white/80"
+          >
+            <Icon name={control.icon} className="h-4 w-4" />
+            {control.label}
+          </span>
+        ))}
+        <span className="inline-flex min-h-[44px] items-center bg-danger px-3 text-[11px] font-medium text-white sm:hidden">
+          Akhiri
+        </span>
+      </div>
+    </figure>
+  );
+}
+
+function SectionHeading({ label, note }: { label: string; note: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 border-t-2 border-ink pt-4">
+      <h2 className="text-2xl font-bold tracking-tight">{label}</h2>
+      <p className="ml-auto max-w-md text-sm text-secondary">{note}</p>
     </div>
   );
 }
@@ -215,69 +231,53 @@ export default function HomePage() {
     <div className="min-h-screen bg-paper text-ink">
       <SiteHeader active="Beranda" />
 
-      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-        {/* Hero */}
-        <section className="grid items-center gap-10 py-12 lg:grid-cols-2 lg:py-20">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-secondary">
-              Simulasi sidang skripsi dengan AI
+      <VoxelHero
+        fallback={
+          <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
+        {/* Hero statis: fallback WebGL gagal / reduced motion */}
+        <section className="pt-10 lg:pt-16">
+          <h1 className="text-[clamp(48px,9vw,128px)] font-extrabold leading-[0.98] tracking-[-0.03em]">
+            Sidang besok?
+            <span className="block text-[0.42em] font-bold leading-[1.1] tracking-[-0.02em]">
+              Uji diri sebelum diuji <span className="text-primary">dosen.</span>
+            </span>
+          </h1>
+          <div className="mt-8 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+            <p className="max-w-xl text-base leading-relaxed text-secondary sm:text-lg">
+              AI berperan sebagai dosen penguji dan menekan titik lemah skripsimu, lewat suara
+              atau teks. Gratis tanpa API key, tanpa akun. Langsung mulai.
             </p>
-            <h1 className="mt-4 text-[42px] font-bold leading-[1.04] tracking-tight sm:text-6xl">
-              SIDANG BESOK?
-              <br />
-              UJI DIRI SEBELUM
-              <br />
-              <span className="text-primary">DIUJI DOSEN.</span>
-            </h1>
-            <p className="mt-5 max-w-md text-base leading-relaxed text-secondary">
-              Simulasikan sidang skripsi dengan AI yang bertindak sebagai dosen penguji
-              berdasarkan bidang dan gaya pertanyaan yang kamu pilih.
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Link
                 href="/simulation"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-ink px-6 py-3 font-medium text-white transition-colors hover:bg-black"
+                className="inline-flex min-h-[52px] items-center gap-2 bg-ink px-7 py-3 font-medium text-white transition-colors hover:bg-black"
               >
                 Mulai Simulasi
                 <Icon name="arrow-right" className="h-4 w-4" />
               </Link>
               <a
                 href="#cara-kerja"
-                className="inline-flex min-h-[48px] items-center rounded-lg border border-line bg-surface px-6 py-3 font-medium text-ink transition-colors hover:border-ink"
+                className="inline-flex min-h-[52px] items-center border border-ink bg-transparent px-7 py-3 font-medium text-ink transition-colors hover:border-ink"
               >
                 Lihat Cara Kerja
               </a>
             </div>
-            <ul className="mt-8 flex flex-wrap gap-x-8 gap-y-3 text-sm">
-              {[
-                { icon: 'video' as const, title: 'Realistis', desc: 'seperti sidang asli' },
-                { icon: 'users' as const, title: 'Beragam tipe', desc: 'dosen penguji' },
-                { icon: 'chart' as const, title: 'Analisis & feedback', desc: 'setelah sesi' },
-              ].map((item) => (
-                <li key={item.title} className="flex items-center gap-2.5">
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-primary">
-                    <Icon name={item.icon} className="h-4 w-4" />
-                  </span>
-                  <span className="leading-tight">
-                    <span className="block font-medium">{item.title}</span>
-                    <span className="block text-xs text-secondary">{item.desc}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
           </div>
-          <div>
-            <SimulationPreview />
-            <p className="mt-3 text-right text-[11px] uppercase tracking-[0.14em] text-muted">
-              Latih. Evaluasi. Tingkatkan.
+          <div className="mt-10 lg:mt-14">
+            <SessionPreview />
+            <p className="mt-3 text-sm text-muted">
+              Penguji bicara, kamu menjawab, evaluasi di akhir sesi.
             </p>
           </div>
         </section>
 
+          </div>
+        }
+      />
+      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
         {/* Features */}
         <section className="py-10">
           <SectionHeading
-            index="01"
             label="Fitur Utama"
             note="Semua yang kamu butuhkan untuk latihan sidang, dalam satu tempat."
           />
@@ -286,9 +286,9 @@ export default function HomePage() {
               <Link
                 key={feature.title}
                 href={feature.href}
-                className="group rounded-[10px] border border-line bg-surface p-5 shadow-subtle transition-colors hover:border-primary"
+                className="group border border-line bg-surface p-5 transition-colors hover:border-ink"
               >
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#EAF1FF] text-primary">
+                <span className="inline-flex h-11 w-11 items-center justify-center bg-[#EAF2EC] text-primary">
                   <Icon name={feature.icon} />
                 </span>
                 <h3 className="mt-4 font-semibold">{feature.title}</h3>
@@ -301,11 +301,10 @@ export default function HomePage() {
         {/* Honest facts, replaces invented statistics */}
         <section className="py-10">
           <SectionHeading
-            index="02"
-            label="Cara SidangAI Bekerja"
+            label="Cara Gladi Bekerja"
             note="Tanpa akun, tanpa server penyimpanan. Key dan data milikmu."
           />
-          <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line lg:grid-cols-4">
+          <div className="mt-6 grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-4">
             {honestFacts.map((fact) => (
               <div key={fact.value} className="bg-surface p-6 text-center">
                 <p className="text-2xl font-bold tracking-tight sm:text-3xl">{fact.value}</p>
@@ -318,7 +317,6 @@ export default function HomePage() {
         {/* Examiners */}
         <section className="py-10">
           <SectionHeading
-            index="03"
             label="Pilih Dosen Penguji"
             note="Berbagai karakter penguji untuk pengalaman yang lebih realistis."
           />
@@ -329,24 +327,23 @@ export default function HomePage() {
                 <Link
                   key={persona.id}
                   href="/simulation"
-                  className="group rounded-[10px] border border-line bg-surface p-5 shadow-subtle transition-colors hover:border-primary"
+                  className="group border border-line bg-surface p-5 transition-colors hover:border-ink"
                 >
-                  <Monogram name={persona.name} size="lg" tone={i} />
+                  <PersonaAvatar personaId={persona.id} name={persona.name} size="lg" tone={i} />
                   <h3 className="mt-3 font-semibold leading-snug">{persona.name}</h3>
                   <p className="mt-0.5 text-sm text-secondary">{field}</p>
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {traits.slice(0, 2).map((trait) => (
                       <span
                         key={trait}
-                        className="rounded-md border border-line px-2 py-0.5 text-[11px] text-secondary"
+                        className="border border-line px-2 py-0.5 text-[11px] text-secondary"
                       >
                         {trait}
                       </span>
                     ))}
                   </div>
-                  <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-primary">
+                  <span className="mt-4 inline-block text-sm font-medium text-primary underline-offset-4 group-hover:underline">
                     Latihan
-                    <Icon name="arrow-right" className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                   </span>
                 </Link>
               );
@@ -357,13 +354,12 @@ export default function HomePage() {
         {/* How it works / API key */}
         <section id="cara-kerja" className="scroll-mt-24 py-10">
           <SectionHeading
-            index="04"
             label="Cara Kerja"
             note="Mode gratis langsung jalan tanpa API key. Langkah di bawah hanya untuk yang mau pakai key sendiri."
           />
           <ol className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {apiKeySteps.map((step, i) => (
-              <li key={step.title} className="rounded-[10px] border border-line bg-surface p-5">
+              <li key={step.title} className="border border-line bg-surface p-5">
                 <span className="text-sm font-bold tabular-nums text-primary">
                   {String(i + 1).padStart(2, '0')}
                 </span>
@@ -377,7 +373,6 @@ export default function HomePage() {
                     className="mt-1 inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-primary hover:underline"
                   >
                     openrouter.ai/keys
-                    <Icon name="arrow-right" className="h-3.5 w-3.5" />
                   </a>
                 )}
               </li>
@@ -392,8 +387,7 @@ export default function HomePage() {
 
         {/* FAQ */}
         <section id="faq" className="scroll-mt-24 py-10">
-          <SectionHeading index="05" label="FAQ" note="Pertanyaan yang sering ditanyakan." />
-          <div className="mt-6 divide-y divide-line rounded-[10px] border border-line bg-surface">
+          <div className="mt-6 divide-y divide-line border border-line bg-surface">
             {faqs.map((faq, i) => (
               <div key={faq.question}>
                 <button
@@ -416,22 +410,18 @@ export default function HomePage() {
 
         {/* CTA */}
         <section className="py-10 pb-16">
-          <div className="flex flex-col items-start justify-between gap-6 rounded-xl bg-ink px-6 py-10 text-white sm:px-10 lg:flex-row lg:items-center">
+          <div className="flex flex-col items-start justify-between gap-6 bg-ink px-6 py-10 text-white sm:px-10 lg:flex-row lg:items-center">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/60">
-                Jangan tunggu hari sidang.
-              </p>
-              <h2 className="mt-3 max-w-xl text-2xl font-bold leading-snug sm:text-3xl">
-                Latihan sekarang, versi terbaik dari dirimu sudah menunggu.
+              <h2 className="max-w-xl text-2xl font-bold leading-snug sm:text-3xl">
+                Jangan tunggu hari sidang. Latihan sekarang.
               </h2>
             </div>
             <div className="shrink-0 text-center">
               <Link
                 href="/simulation"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-primary px-6 py-3 font-medium text-white transition-colors hover:bg-primary-hover"
+                className="inline-flex min-h-[48px] items-center bg-primary px-6 py-3 font-medium text-white transition-colors hover:bg-primary-hover"
               >
                 Mulai Simulasi
-                <Icon name="arrow-right" className="h-4 w-4" />
               </Link>
               <p className="mt-2 text-xs text-white/60">Gratis tanpa API key. Langsung mulai.</p>
             </div>

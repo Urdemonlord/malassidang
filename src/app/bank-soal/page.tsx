@@ -84,7 +84,7 @@ export default function BankSoalPage() {
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-xs bg-[#EAF1FF] text-secondary px-2 py-0.5 rounded">{question.fieldOfStudy}</span>
+                        <span className="text-xs bg-[#EAF2EC] text-secondary px-2 py-0.5 rounded">{question.fieldOfStudy}</span>
                         <span className="text-xs bg-[#FFF4DE] text-secondary px-2 py-0.5 rounded">{categoryLabels[question.category]}</span>
                       </div>
                       <p className="font-medium text-ink">{question.question}</p>
@@ -100,7 +100,7 @@ export default function BankSoalPage() {
                         <h4 className="font-semibold text-success mb-2">Tips Menjawab</h4>
                         <p className="text-secondary">{question.tips}</p>
                       </div>
-                      <div className="p-4 bg-[#F2F7FF] rounded-lg border border-primary/30">
+                      <div className="p-4 bg-[#EAF2EC] rounded-lg border border-primary/30">
                         <h4 className="font-semibold text-primary mb-2">Contoh Jawaban</h4>
                         <p className="text-secondary">{question.exampleAnswer}</p>
                       </div>

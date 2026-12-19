@@ -1,13 +1,13 @@
-# SidangAI (Malas Sidang)
+# Gladi (Malas Sidang)
 
 Latihan sidang skripsi dan tesis dengan AI sebagai dosen penguji.
 Pilih karakter penguji, jawab lewat suara atau teks, lalu terima evaluasi di akhir sesi.
 
-Situs live: https://sidangah.meowlabs.id
+Situs live: https://gladi.meowlabs.id
 
 ## Cara kerja
 
-SidangAI tidak punya akun atau pembayaran. Ada dua mode mesin AI:
+Gladi tidak punya akun atau pembayaran. Ada dua mode mesin AI:
 
 1. Gratis tanpa API key (bawaan). Permintaan diteruskan ke mesin Meow Labs
    di `https://api.meowlabs.id/sidang/chat`. Model dipilih server dan ada
@@ -86,7 +86,7 @@ Dua variabel opsional untuk identitas situs di OpenRouter:
 
 ```bash
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
-NEXT_PUBLIC_SITE_NAME=SidangAI
+NEXT_PUBLIC_SITE_NAME=Gladi
 ```
 
 Lihat `.env.local.example`.
@@ -95,11 +95,11 @@ Lihat `.env.local.example`.
 
 Aplikasi ini Next.js statis di sisi klien.
 Deploy ke Vercel atau host Next.js lain tanpa variabel rahasia.
-Domain live saat ini dilayani dari Vercel di sidangah.meowlabs.id.
+Domain live saat ini dilayani dari Vercel di gladi.meowlabs.id.
 
 ## Arah proyek
 
-SidangAI diarahkan menjadi alternatif simulasi sidang yang open source dan gratis.
+Gladi diarahkan menjadi alternatif simulasi sidang yang open source dan gratis.
 Lisensi MIT direncanakan, menunggu keputusan final pemilik repo.
 Sampai lisensi ditambahkan, anggap kode ini belum berlisensi terbuka.
 

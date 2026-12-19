@@ -7,7 +7,7 @@ import { validatePersona } from '@/lib/validation';
 import { PERSONA_TEMPLATES } from '@/lib/config';
 import type { ExaminerPersona, PersonaGender } from '@/lib/types';
 import { resolvePersonaGender } from '@/lib/persona';
-import { Monogram } from '@/components/ui';
+import { Monogram, PersonaAvatar } from '@/components/ui';
 
 export default function PersonasPage() {
   const { state, saveCustomPersona, deleteCustomPersona } = useApp();
@@ -161,7 +161,7 @@ export default function PersonasPage() {
                 {customPersonas.map((persona) => (
                   <div key={persona.id} className="bg-surface rounded-[10px] border border-line shadow-subtle p-4 flex items-center justify-between hover:border-primary transition-all">
                     <div className="flex items-center gap-4">
-                      <Monogram name={persona.name} size="lg" />
+                      <PersonaAvatar personaId={persona.id} name={persona.name} size="lg" />
                       <div>
                         <h3 className="font-semibold text-ink">{persona.name}</h3>
                         <p className="text-sm text-secondary line-clamp-1">{resolvePersonaGender(persona) === 'male' ? 'Suara laki-laki' : 'Suara perempuan'}{persona.description ? ` • ${persona.description}` : ''}</p>
