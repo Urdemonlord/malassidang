@@ -20,6 +20,8 @@ import { activeStageIndex, buildSlides, parseSessionMode, SESSION_MODE_KEY } fro
 import type { PresentationSlide, SessionMode } from '@/lib/slides';
 import { parsePptx, pptContextText } from '@/lib/pptx';
 import VoxelSession from '@/components/VoxelSession';
+import { buildPresentationSummary, recordExplanation, unexplainedSlideIndexes } from '@/lib/presentation';
+import type { SlideExplanation } from '@/lib/presentation';
 
 type SimulationStep = 'persona' | 'thesis' | 'chat' | 'feedback';
 
@@ -84,6 +86,12 @@ export default function SimulationPage() {
   const [phase, setPhase] = useState<'presentasi' | 'tanyajawab'>('tanyajawab');
   const [slides, setSlides] = useState<PresentationSlide[]>([]);
   const [slideIndex, setSlideIndex] = useState(0);
+  // Catatan jujur penjelasan per slide, penguji tidak boleh memuji
+  // presentasi yang tidak terjadi.
+  const [explanations, setExplanations] = useState<SlideExplanation[]>([]);
+  const explanationsRef = useRef<SlideExplanation[]>([]);
+  const [skipWarning, setSkipWarning] = useState<number[] | null>(null);
+  const [questionExpanded, setQuestionExpanded] = useState(false);
   // PPT upload mahasiswa. Bila ada, slide-nya menggantikan slide
   // otomatis naskah dan isinya ikut jadi konteks penguji.
   const [pptSlides, setPptSlides] = useState<PresentationSlide[]>([]);
@@ -473,6 +481,9 @@ export default function SimulationPage() {
         : buildSlides({ title: thesisTitle, abstract: thesisAbstract, fieldOfStudy, fullContent: thesisFullContent });
       setSlides(builtSlides);
       setSlideIndex(0);
+      explanationsRef.current = [];
+      setExplanations([]);
+      setSkipWarning(null);
       setPhase(sessionMode === 'presentasi' ? 'presentasi' : 'tanyajawab');
       const basePrompt = generateInitialPrompt(thesisTitle, contentForAI, fieldOfStudy);
       const pptContext = pptSlides.length > 0
@@ -483,7 +494,7 @@ export default function SimulationPage() {
         : `${basePrompt}${pptContext}`;
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
       addMessage(userMsg);
-      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
+      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true });
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       setLoading(false);
@@ -501,6 +512,10 @@ export default function SimulationPage() {
       ? `[Menjelaskan slide ${slideIndex + 1} dari ${slides.length}: ${slides[slideIndex]?.title || 'Presentasi'}] ${rawText}`
       : rawText;
     if (!text || !state.currentPersona || state.isLoading) return;
+    if (phase === 'presentasi' && rawText && !rawText.startsWith('Presentasi selesai')) {
+      explanationsRef.current = recordExplanation(explanationsRef.current, slideIndex, rawText);
+      setExplanations(explanationsRef.current);
+    }
     stopAutoListening();
     stopAudio();
     setIsSpeaking(false);
@@ -511,7 +526,7 @@ export default function SimulationPage() {
 
     setLoading(true);
     try {
-      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode);
+      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true });
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       setLoading(false);
@@ -521,6 +536,16 @@ export default function SimulationPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const finishPresentation = () => {
+    const skipped = unexplainedSlideIndexes(slides.length, explanationsRef.current);
+    if (skipped.length > 0) {
+      setSkipWarning(skipped);
+      return;
+    }
+    setPhase('tanyajawab');
+    void handleSendMessage(buildPresentationSummary(slides, explanationsRef.current));
   };
 
   const handleEndSession = async () => {
@@ -535,7 +560,7 @@ export default function SimulationPage() {
       const feedbackResponse = await sendMessage(
         [{ id: 'feedback', role: 'user', content: feedbackPrompt, timestamp: new Date().toISOString() }],
         'Kamu adalah evaluator sidang yang memberikan feedback konstruktif. Berikan output dalam format JSON yang valid.',
-        state.selectedModel, apiKey, state.mode
+        state.selectedModel, apiKey, state.mode, { maxTokens: 900 }
       );
       const jsonMatch = feedbackResponse.match(/\{[\s\S]*\}/);
       if (!jsonMatch) throw new Error('Respons evaluasi tidak berisi JSON');
@@ -989,6 +1014,11 @@ export default function SimulationPage() {
                 {phase === 'presentasi' && currentSlide && currentSlide.bullets.length > 0 && (
                   <p className="mt-0.5 line-clamp-1 text-[11px] text-secondary">{currentSlide.bullets[0]}</p>
                 )}
+                {phase === 'presentasi' && slides.length > 0 && (
+                  <p className="mt-0.5 text-[11px] font-medium text-secondary">
+                    Dijelaskan {slides.length - unexplainedSlideIndexes(slides.length, explanations).length} dari {slides.length} slide
+                  </p>
+                )}
               </div>
               {phase === 'presentasi' && slides.length > 0 ? (
                 <div className="mt-2 flex items-center gap-2">
@@ -1016,7 +1046,7 @@ export default function SimulationPage() {
                     </button>
                   ) : (
                     <button
-                      onClick={() => { setPhase('tanyajawab'); void handleSendMessage('Presentasi selesai. Silakan mulai sesi tanya jawab.'); }}
+                      onClick={finishPresentation}
                       disabled={state.isLoading}
                       className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md bg-danger px-2 py-2 text-sm font-medium text-white disabled:opacity-40"
                     >
@@ -1204,7 +1234,7 @@ export default function SimulationPage() {
                   />
 
                   {/* Kartu pertanyaan overlay */}
-                  <div className="absolute bottom-[168px] left-3 right-3 z-30 sm:bottom-[148px] sm:left-4 sm:right-auto sm:max-w-md">
+                  <div className="relative z-30 mx-3 mb-[88px] mt-2 sm:absolute sm:bottom-[148px] sm:left-4 sm:right-auto sm:mx-0 sm:mb-0 sm:mt-0 sm:max-w-md">
                     <div className="rounded-[10px] bg-white p-3 shadow-lg sm:p-4">
                       <p className="text-xs font-medium text-muted">
                         {assistantMessages.length > 0
@@ -1213,12 +1243,21 @@ export default function SimulationPage() {
                             ? 'Pertanyaan gagal dimuat'
                             : 'Menunggu pertanyaan pertama'}
                       </p>
-                      <p className="mt-1 text-sm font-medium leading-snug text-ink sm:text-base">
+                      <p className={`mt-1 text-sm font-medium leading-snug text-ink sm:text-base ${questionExpanded ? '' : 'line-clamp-3 sm:line-clamp-none'}`}>
                         {currentQuestion ||
                           (state.error
                             ? 'Pertanyaan gagal dimuat. Lihat pesan error di bawah panggung, lalu coba lagi.'
                             : 'Penguji sedang menyiapkan pertanyaan pembuka.')}
                       </p>
+                      {currentQuestion && currentQuestion.length > 160 && (
+                        <button
+                          onClick={() => setQuestionExpanded((v) => !v)}
+                          className="mt-1 inline-flex min-h-[44px] items-center text-sm font-medium text-primary sm:hidden"
+                          aria-expanded={questionExpanded}
+                        >
+                          {questionExpanded ? 'Ringkas teks' : 'Baca selengkapnya'}
+                        </button>
+                      )}
                       {currentQuestion && voiceSupport.tts && (
                         <button
                           onClick={() => (isSpeaking ? (stopAudio(), setIsSpeaking(false)) : speak(currentQuestion, true))}
@@ -1327,6 +1366,36 @@ export default function SimulationPage() {
                   </div>
                 </div>
               </div>
+
+              {skipWarning && (
+                <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Slide belum dijelaskan">
+                  <div className="w-full max-w-md rounded-[10px] bg-white p-5 shadow-lg">
+                    <h3 className="text-lg font-bold text-ink">{skipWarning.length} dari {slides.length} slide belum dijelaskan</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-secondary">
+                      Slide {skipWarning.map((i) => i + 1).join(', ')} dilewati atau penjelasannya terlalu pendek.
+                      Penguji akan tahu dan bisa bertanya isi slide itu.
+                    </p>
+                    <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                      <button
+                        onClick={() => { setSlideIndex(skipWarning[0]); setSkipWarning(null); }}
+                        className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-lg bg-primary px-4 py-3 font-medium text-white hover:bg-primary-hover"
+                      >
+                        Lanjut menjelaskan
+                      </button>
+                      <button
+                        onClick={() => {
+                          setSkipWarning(null);
+                          setPhase('tanyajawab');
+                          void handleSendMessage(buildPresentationSummary(slides, explanationsRef.current));
+                        }}
+                        className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-lg border border-line px-4 py-3 font-medium text-ink"
+                      >
+                        Tetap tanya jawab
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Jawaban teks dan status di bawah panggung */}
               <div className="mt-3 rounded-[10px] border border-line bg-surface p-4 shadow-subtle">
