@@ -156,7 +156,7 @@ export async function sendMessage(
   modelId: string,
   apiKey: string,
   mode: AIMode = 'meowlabs',
-  opts: { maxTokens?: number; brief?: boolean } = {}
+  opts: { maxTokens?: number; brief?: boolean; personaId?: string; task?: 'examiner' | 'feedback' | 'review' } = {}
 ): Promise<string> {
   // Jawaban penguji pendek: suara lebih cepat mulai, sidang lisan
   // memang satu pertanyaan sekali bicara.
@@ -176,7 +176,15 @@ export async function sendMessage(
       const response = await fetch(MEOWLABS_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: trimMessagesForFreeMode(requestBody.messages), maxTokens: opts.maxTokens ?? 260 }),
+        // Mode gratis: server membangun system prompt dari personaId
+        // dan task, mengunci model, suhu, dan max tokens. System
+        // prompt klien tidak dikirim.
+        body: JSON.stringify({
+          messages: trimMessagesForFreeMode(requestBody.messages.filter((m) => m.role !== 'system')),
+          personaId: opts.personaId,
+          task: opts.task ?? 'examiner',
+          brief: opts.brief === true,
+        }),
         signal: controller.signal,
       });
       const data = (await response.json().catch(() => null)) as
