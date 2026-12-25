@@ -498,7 +498,7 @@ export default function SimulationPage() {
         : `${basePrompt}${pptContext}`;
       const userMsg: Message = { id: `msg-${Date.now()}`, role: 'user', content: initialPrompt, timestamp: new Date().toISOString() };
       addMessage(userMsg);
-      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true });
+      const response = await sendMessage([userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true, personaId: state.currentPersona.id });
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       setLoading(false);
@@ -530,7 +530,7 @@ export default function SimulationPage() {
 
     setLoading(true);
     try {
-      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true });
+      const response = await sendMessage([...state.messages, userMsg], state.currentPersona.systemPrompt, state.selectedModel, apiKey, state.mode, { brief: true, personaId: state.currentPersona.id });
       addMessage({ id: `msg-${Date.now()}-response`, role: 'assistant', content: response, timestamp: new Date().toISOString() });
       setAnswerTime(0);
       setLoading(false);
@@ -564,7 +564,7 @@ export default function SimulationPage() {
       const feedbackResponse = await sendMessage(
         [{ id: 'feedback', role: 'user', content: feedbackPrompt, timestamp: new Date().toISOString() }],
         'Kamu adalah evaluator sidang yang memberikan feedback konstruktif. Berikan output dalam format JSON yang valid.',
-        state.selectedModel, apiKey, state.mode, { maxTokens: 900 }
+        state.selectedModel, apiKey, state.mode, { maxTokens: 900, task: 'feedback' }
       );
       const jsonMatch = feedbackResponse.match(/\{[\s\S]*\}/);
       if (!jsonMatch) throw new Error('Respons evaluasi tidak berisi JSON');

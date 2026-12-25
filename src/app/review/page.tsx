@@ -62,7 +62,7 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
         const response = await sendMessage(
           [{ id: 'review', role: 'user', content: prompt, timestamp: new Date().toISOString() }],
           'Kamu adalah reviewer akademik yang memberikan feedback konstruktif untuk skripsi/tesis.',
-          state.selectedModel, apiKey, state.mode
+          state.selectedModel, apiKey, state.mode, { task: 'review' }
         );
         const jsonMatch = response.match(/\[[\s\S]*\]/);
         if (jsonMatch) allFeedback.push(...JSON.parse(jsonMatch[0]) as ReviewFeedback[]);
