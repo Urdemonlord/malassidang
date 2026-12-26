@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DOCX_MAX_BYTES,
   PDF_MAX_BYTES,
+  TXT_MAX_BYTES,
   extractTextFromDOCX,
   extractTextFromFile,
   extractTextFromPDF,
@@ -59,5 +60,23 @@ describe('cap ukuran dokumen sebelum parse', () => {
       'DOCX',
       10
     );
+  });
+
+  it('menolak TXT di atas batas sebelum dibaca', async () => {
+    await expectTooLarge(
+      extractTextFromFile(fakeFile('skripsi.txt', TXT_MAX_BYTES + 1, 'text/plain')),
+      'TXT',
+      5
+    );
+    await expectTooLarge(
+      extractTextFromFile(fakeFile('skripsi.txt', TXT_MAX_BYTES + 1024, '')),
+      'TXT',
+      5
+    );
+  });
+
+  it('TXT di bawah batas tetap terbaca', async () => {
+    const file = new File(['isi skripsi'], 'skripsi.txt', { type: 'text/plain' });
+    await expect(extractTextFromFile(file)).resolves.toBe('isi skripsi');
   });
 });

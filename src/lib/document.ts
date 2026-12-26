@@ -8,16 +8,18 @@ export interface PdfTextItem {
 }
 
 /**
- * Batas ukuran file sebelum parse di browser. PDF dan DOCX dibaca
- * utuh ke memori tab, file raksasa membuat tab macet sebelum teks
- * apa pun keluar. Angka sejajar cap PPTX 20 MB di pptx.ts. DOCX
+ * Batas ukuran file sebelum parse di browser. PDF, DOCX, dan TXT
+ * dibaca utuh ke memori tab, file raksasa membuat tab macet sebelum
+ * teks apa pun keluar. Angka sejajar cap PPTX 20 MB di pptx.ts. DOCX
  * lebih ketat karena isinya zip, 10 MB DOCX sudah sangat besar
- * untuk skripsi atau tesis.
+ * untuk skripsi atau tesis. TXT paling ketat, 5 MB teks polos sudah
+ * jutaan kata, jauh di atas skripsi mana pun.
  */
 export const PDF_MAX_BYTES = 20 * 1024 * 1024;
 export const DOCX_MAX_BYTES = 10 * 1024 * 1024;
+export const TXT_MAX_BYTES = 5 * 1024 * 1024;
 
-function assertDocumentSize(file: File, kind: 'PDF' | 'DOCX', maxBytes: number): void {
+function assertDocumentSize(file: File, kind: 'PDF' | 'DOCX' | 'TXT', maxBytes: number): void {
   if (file.size <= maxBytes) return;
   const sizeMb = (file.size / (1024 * 1024)).toFixed(1).replace('.', ',');
   const maxMb = Math.round(maxBytes / (1024 * 1024));
@@ -203,6 +205,7 @@ export async function extractTextFromFile(file: File): Promise<string> {
   }
 
   if (extension === 'txt' || file.type === 'text/plain') {
+    assertDocumentSize(file, 'TXT', TXT_MAX_BYTES);
     return file.text();
   }
 
