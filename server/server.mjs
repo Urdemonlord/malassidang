@@ -129,13 +129,23 @@ export const MAX_STT_AUDIO_BYTES = 4 * 1024 * 1024;
 // Base64 membengkak sepertiga, tambah ruang untuk JSON pembungkus.
 const MAX_STT_BODY_BYTES = Math.ceil(MAX_STT_AUDIO_BYTES * 1.4) + 4096;
 const STT_TIMEOUT_MS = 60000;
+// Klaim mimeType klien tidak pernah diteruskan apa adanya ke
+// upstream. Klaim hanya memilih format yang harus dibuktikan isi
+// file, lalu server memakai mime kanonik dari tabel ini. Alias
+// umum diterima sebagai klaim, hasil akhirnya tetap satu bentuk.
 const STT_MIME_TYPES = new Map([
-  ['audio/webm', 'webm'],
-  ['audio/mp4', 'mp4'],
-  ['audio/mpeg', 'mp3'],
-  ['audio/wav', 'wav'],
-  ['audio/x-wav', 'wav'],
-  ['audio/ogg', 'ogg'],
+  ['audio/webm', { extension: 'webm', mimeType: 'audio/webm' }],
+  ['audio/mp4', { extension: 'mp4', mimeType: 'audio/mp4' }],
+  ['audio/m4a', { extension: 'mp4', mimeType: 'audio/mp4' }],
+  ['audio/x-m4a', { extension: 'mp4', mimeType: 'audio/mp4' }],
+  ['audio/mpeg', { extension: 'mp3', mimeType: 'audio/mpeg' }],
+  ['audio/mp3', { extension: 'mp3', mimeType: 'audio/mpeg' }],
+  ['audio/x-mp3', { extension: 'mp3', mimeType: 'audio/mpeg' }],
+  ['audio/wav', { extension: 'wav', mimeType: 'audio/wav' }],
+  ['audio/x-wav', { extension: 'wav', mimeType: 'audio/wav' }],
+  ['audio/wave', { extension: 'wav', mimeType: 'audio/wav' }],
+  ['audio/vnd.wave', { extension: 'wav', mimeType: 'audio/wav' }],
+  ['audio/ogg', { extension: 'ogg', mimeType: 'audio/ogg' }],
 ]);
 
 /**
@@ -242,15 +252,219 @@ export function validateTts(body) {
 /**
  * Pure validation for POST /stt. Frontend mengirim rekaman
  * MediaRecorder sebagai base64 JSON: webm/opus di Android, mp4 di
- * Safari. Batas 8 MB cukup untuk jawaban lisan beberapa menit opus.
- * Audio dan transkrip tidak pernah dicatat di log.
+ * Safari, ogg/opus di Firefox. Batas 4 MB cukup untuk jawaban
+ * lisan beberapa menit opus. Audio dan transkrip tidak pernah
+ * dicatat di log.
+ *
+ * Magic bytes saja tidak cukup: file Matroska berbagi magic EBML
+ * dengan WebM, file QuickTime berbagi ftyp dengan MP4, dan Ogg
+ * bisa berisi video Theora. Setiap format dibuktikan strukturnya
+ * sampai penanda codec atau chunk wajibnya. Ini bukan dekode
+ * penuh, upstream tetap penentu akhir, tetapi file arbitrer dan
+ * format tetangga yang salah klaim berhenti di sini sebelum
+ * membakar kuota transkripsi.
  */
-function audioMagicMatches(audio, extension) {
-  if (extension === 'webm') return audio.length >= 4 && audio.readUInt32BE(0) === 0x1a45dfa3;
-  if (extension === 'mp4') return audio.length >= 8 && audio.subarray(4, 8).toString('latin1') === 'ftyp';
-  if (extension === 'mp3') return audio.subarray(0, 3).toString('latin1') === 'ID3' || (audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0);
-  if (extension === 'wav') return audio.subarray(0, 4).toString('latin1') === 'RIFF' && audio.subarray(8, 12).toString('latin1') === 'WAVE';
-  if (extension === 'ogg') return audio.subarray(0, 4).toString('latin1') === 'OggS';
+
+// Vint EBML: jumlah nol di depan byte pertama menentukan panjang.
+// Untuk ukuran, bit penanda dibuang. Untuk ID, bit penanda bagian
+// dari nilai. Ukuran semua bit satu berarti tidak diketahui.
+function readEbmlVint(audio, offset, isId) {
+  if (offset >= audio.length || audio[offset] === 0) return null;
+  let length = 1;
+  let mask = 0x80;
+  while ((audio[offset] & mask) === 0) {
+    length += 1;
+    mask >>= 1;
+  }
+  if (length > (isId ? 4 : 8) || offset + length > audio.length) return null;
+  let value = isId ? audio[offset] : audio[offset] & (mask - 1);
+  let unknown = !isId && value === mask - 1;
+  for (let i = 1; i < length; i += 1) {
+    value = value * 256 + audio[offset + i];
+    if (audio[offset + i] !== 0xff) unknown = false;
+  }
+  return { length, value, unknown };
+}
+
+function isWebm(audio) {
+  if (audio.length < 5 || audio.readUInt32BE(0) !== 0x1a45dfa3) return false;
+  const headerSize = readEbmlVint(audio, 4, false);
+  if (!headerSize || headerSize.unknown || headerSize.value > 4096) return false;
+  const headerEnd = 4 + headerSize.length + headerSize.value;
+  if (headerEnd > audio.length) return false;
+  let docType = null;
+  let pos = 4 + headerSize.length;
+  while (pos < headerEnd) {
+    const id = readEbmlVint(audio, pos, true);
+    if (!id) return false;
+    const size = readEbmlVint(audio, pos + id.length, false);
+    if (!size || size.unknown) return false;
+    const payloadStart = pos + id.length + size.length;
+    const payloadEnd = payloadStart + size.value;
+    if (payloadEnd > headerEnd) return false;
+    if (id.value === 0x4282) {
+      if (docType !== null) return false;
+      docType = audio.subarray(payloadStart, payloadEnd).toString('latin1');
+    }
+    pos = payloadEnd;
+  }
+  if (pos !== headerEnd || docType !== 'webm') return false;
+  // Sesudah header EBML wajib ada elemen Segment. Header saja
+  // tanpa isi bukan rekaman.
+  return audio.length >= headerEnd + 4
+    && audio.readUInt32BE(headerEnd) === 0x18538067;
+}
+
+// Brand ftyp yang masuk akal untuk audio MP4 atau M4A. Brand
+// video dan QuickTime seperti avc1, M4V, dan qt ditolak walau
+// mime mengaku audio/mp4.
+const MP4_AUDIO_BRANDS = new Set([
+  'M4A ', 'M4B ', 'M4P ', 'mp41', 'mp42', 'isom', 'iso2', 'iso5', 'iso6',
+]);
+const MP4_NEXT_BOXES = new Set(['free', 'skip', 'wide', 'moov', 'mdat', 'styp', 'sidx']);
+
+function isMp4(audio) {
+  if (audio.length < 16 || audio.subarray(4, 8).toString('latin1') !== 'ftyp') return false;
+  const boxSize = audio.readUInt32BE(0);
+  if (boxSize < 16 || boxSize % 4 !== 0 || boxSize > 4096 || boxSize > audio.length) return false;
+  if (!MP4_AUDIO_BRANDS.has(audio.subarray(8, 12).toString('latin1'))) return false;
+  // Kotak ftyp saja tanpa kotak isi bukan rekaman.
+  if (audio.length < boxSize + 8) return false;
+  const nextSize = audio.readUInt32BE(boxSize);
+  const nextType = audio.subarray(boxSize + 4, boxSize + 8).toString('latin1');
+  if (!MP4_NEXT_BOXES.has(nextType)) return false;
+  const remaining = audio.length - boxSize;
+  if (nextSize === 0) return nextType === 'mdat';
+  if (nextSize === 1) {
+    if (remaining < 16) return false;
+    const largeSize = audio.readBigUInt64BE(boxSize + 8);
+    return largeSize >= 16n && largeSize <= BigInt(remaining);
+  }
+  return nextSize >= 8 && nextSize <= remaining;
+}
+
+function isOgg(audio) {
+  if (audio.length < 27 || audio.subarray(0, 4).toString('latin1') !== 'OggS') return false;
+  if (audio[4] !== 0) return false;
+  // Halaman pertama wajib awal stream dan bukan lanjutan paket.
+  if ((audio[5] & 0x02) === 0 || (audio[5] & 0x01) !== 0) return false;
+  const segmentCount = audio[26];
+  if (segmentCount === 0 || 27 + segmentCount > audio.length) return false;
+  let payloadBytes = 0;
+  for (let i = 0; i < segmentCount; i += 1) payloadBytes += audio[27 + i];
+  const payloadStart = 27 + segmentCount;
+  if (payloadStart + payloadBytes > audio.length) return false;
+  const firstSegment = audio[27];
+  const head = audio.subarray(payloadStart, payloadStart + firstSegment);
+  // Header identifikasi codec wajib utuh di segmen pertama.
+  // OpusHead 19 byte versi 1, Vorbis 30 byte versi 0. Codec
+  // lain di Ogg, misalnya Theora atau FLAC, ditolak.
+  if (firstSegment >= 19 && head.subarray(0, 8).toString('latin1') === 'OpusHead') {
+    return head[8] === 1;
+  }
+  if (firstSegment >= 30 && head[0] === 0x01
+    && head.subarray(1, 7).toString('latin1') === 'vorbis') {
+    return head.readUInt32LE(7) === 0;
+  }
+  return false;
+}
+
+const MP3_BITRATES_V1 = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+const MP3_BITRATES_V2 = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+const MP3_SAMPLE_RATES = new Map([
+  [0, [11025, 12000, 8000]],
+  [2, [22050, 24000, 16000]],
+  [3, [44100, 48000, 32000]],
+]);
+
+// Frame MPEG Layer III utuh di offset ini, bukan sekadar dua
+// byte sinkronisasi yang kebetulan cocok di data acak.
+function hasMp3Frame(audio, offset) {
+  if (offset + 4 > audio.length) return false;
+  const header = audio.readUInt32BE(offset);
+  if ((header >>> 21) !== 0x7ff) return false;
+  const version = (header >>> 19) & 0x3;
+  const layer = (header >>> 17) & 0x3;
+  const bitrateIndex = (header >>> 12) & 0xf;
+  const sampleIndex = (header >>> 10) & 0x3;
+  const padding = (header >>> 9) & 0x1;
+  // Versi 1 cadangan, layer selain III, bitrate bebas atau buruk,
+  // dan sample rate cadangan semuanya tidak sah untuk MP3.
+  if (version === 1 || layer !== 1) return false;
+  if (bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) return false;
+  const bitrate = (version === 3 ? MP3_BITRATES_V1 : MP3_BITRATES_V2)[bitrateIndex - 1];
+  const sampleRate = MP3_SAMPLE_RATES.get(version)[sampleIndex];
+  const coefficient = version === 3 ? 144 : 72;
+  const frameLength = Math.floor((coefficient * bitrate * 1000) / sampleRate) + padding;
+  return frameLength >= 4 && offset + frameLength <= audio.length;
+}
+
+function isMp3(audio) {
+  if (audio.subarray(0, 3).toString('latin1') !== 'ID3') return hasMp3Frame(audio, 0);
+  if (audio.length < 10) return false;
+  const major = audio[3];
+  const flags = audio[5];
+  if (major < 2 || major > 4 || audio[4] === 0xff) return false;
+  const reservedFlags = major === 2 ? 0x3f : major === 3 ? 0x1f : 0x0f;
+  if ((flags & reservedFlags) !== 0) return false;
+  // Ukuran tag syncsafe: bit tertinggi tiap byte wajib nol.
+  if ([6, 7, 8, 9].some((i) => audio[i] >= 0x80)) return false;
+  const tagSize = (audio[6] << 21) | (audio[7] << 14) | (audio[8] << 7) | audio[9];
+  const footerBytes = major === 4 && (flags & 0x10) !== 0 ? 10 : 0;
+  // Tag ID3 tanpa frame sesudahnya bukan audio.
+  return hasMp3Frame(audio, 10 + tagSize + footerBytes);
+}
+
+function isWav(audio) {
+  if (audio.length < 44) return false;
+  if (audio.subarray(0, 4).toString('latin1') !== 'RIFF') return false;
+  if (audio.subarray(8, 12).toString('latin1') !== 'WAVE') return false;
+  const riffEnd = 8 + audio.readUInt32LE(4);
+  if (riffEnd < 44 || riffEnd > audio.length) return false;
+  let fmtSeen = false;
+  let pos = 12;
+  while (pos + 8 <= riffEnd) {
+    const chunkId = audio.subarray(pos, pos + 4).toString('latin1');
+    const chunkSize = audio.readUInt32LE(pos + 4);
+    const payloadStart = pos + 8;
+    const payloadEnd = payloadStart + chunkSize;
+    if (payloadEnd > riffEnd) return false;
+    if (chunkId === 'fmt ') {
+      if (fmtSeen || chunkSize < 16) return false;
+      const format = audio.readUInt16LE(payloadStart);
+      const channels = audio.readUInt16LE(payloadStart + 2);
+      const sampleRate = audio.readUInt32LE(payloadStart + 4);
+      const byteRate = audio.readUInt32LE(payloadStart + 8);
+      const blockAlign = audio.readUInt16LE(payloadStart + 12);
+      const bitsPerSample = audio.readUInt16LE(payloadStart + 14);
+      // PCM, float, a-law, mu-law, dan extensible. Format lain
+      // tidak diteruskan sebagai wav.
+      if (![1, 3, 6, 7, 0xfffe].includes(format)) return false;
+      if (format === 0xfffe && chunkSize < 40) return false;
+      if (channels < 1 || channels > 8) return false;
+      if (sampleRate < 1000 || sampleRate > 384000) return false;
+      const bitsOk = format === 3
+        ? [32, 64].includes(bitsPerSample)
+        : format === 6 || format === 7
+          ? bitsPerSample === 8
+          : [8, 16, 24, 32].includes(bitsPerSample);
+      if (!bitsOk) return false;
+      if (blockAlign !== channels * Math.ceil(bitsPerSample / 8)) return false;
+      if (byteRate !== sampleRate * blockAlign) return false;
+      fmtSeen = true;
+    }
+    if (chunkId === 'data') return fmtSeen && chunkSize > 0;
+    pos = payloadEnd + (chunkSize % 2);
+  }
+  return false;
+}
+
+function audioStructureMatches(audio, extension) {
+  if (extension === 'webm') return isWebm(audio);
+  if (extension === 'mp4') return isMp4(audio);
+  if (extension === 'mp3') return isMp3(audio);
+  if (extension === 'wav') return isWav(audio);
+  if (extension === 'ogg') return isOgg(audio);
   return false;
 }
 
@@ -258,11 +472,11 @@ export function validateStt(body) {
   if (!body || typeof body !== 'object' || typeof body.audio !== 'string') {
     return { ok: false, error: 'Format rekaman tidak valid.' };
   }
-  const mimeType = typeof body.mimeType === 'string'
+  const claimedMimeType = typeof body.mimeType === 'string'
     ? body.mimeType.split(';')[0].trim().toLowerCase()
     : '';
-  const extension = STT_MIME_TYPES.get(mimeType);
-  if (!extension) {
+  const canonical = STT_MIME_TYPES.get(claimedMimeType);
+  if (!canonical) {
     return { ok: false, error: 'Format rekaman tidak didukung. Jawab dengan teks, atau coba browser lain.' };
   }
   const base64 = body.audio.replace(/\s/g, '');
@@ -276,10 +490,10 @@ export function validateStt(body) {
   if (audio.length > MAX_STT_AUDIO_BYTES) {
     return { ok: false, error: 'Rekaman terlalu panjang. Jawab lebih singkat, atau jawab dengan teks.' };
   }
-  if (!audioMagicMatches(audio, extension)) {
+  if (!audioStructureMatches(audio, canonical.extension)) {
     return { ok: false, error: 'Format rekaman tidak didukung. Jawab dengan teks, atau coba browser lain.' };
   }
-  return { ok: true, audio, mimeType, extension };
+  return { ok: true, audio, mimeType: canonical.mimeType, extension: canonical.extension };
 }
 
 /**

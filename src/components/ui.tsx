@@ -372,3 +372,20 @@ export function ModeSelect({
     </div>
   );
 }
+
+/**
+ * Catatan risiko mode API key sendiri, dipakai di modal Simulasi
+ * dan Review supaya bunyinya tidak beda antar halaman. Key
+ * tersimpan plaintext di localStorage, pola umum BYOK, risiko
+ * nyata bila ada XSS atau ekstensi browser jahat.
+ */
+export function ApiKeyRiskNote() {
+  return (
+    <p className="mt-3 rounded-[10px] border border-line bg-paper px-3 py-2 text-xs leading-relaxed text-secondary">
+      Key tersimpan apa adanya (plaintext) di browser ini (localStorage), tidak
+      dikirim ke server Gladi. Script jahat di halaman ini (XSS) atau ekstensi
+      browser yang nakal bisa membacanya. Pakai key khusus Gladi dengan batas
+      saldo kecil, jangan key utama.
+    </p>
+  );
+}

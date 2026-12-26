@@ -6,7 +6,7 @@ import { useApp } from '@/lib/context';
 import { extractTextFromFile, getDocumentStats, chunkText } from '@/lib/document';
 import { sendMessage } from '@/lib/openrouter';
 import type { ReviewFeedback, DocumentError } from '@/lib/types';
-import { ModeSelect } from '@/components/ui';
+import { ApiKeyRiskNote, ModeSelect } from '@/components/ui';
 
 export default function ReviewPage() {
   const { state, selectModel, setMode, setLoading, setError, availableModels } = useApp();
@@ -188,8 +188,9 @@ Berikan feedback dalam format JSON array berikut (HANYA JSON, tanpa teks lain):
         <div className="fixed inset-0 bg-black/70  flex items-center justify-center z-50 p-4">
           <div className="bg-surface border border-line rounded-[10px] p-6 max-w-md w-full">
             <h3 className="text-xl font-semibold text-ink mb-4">Masukkan API Key</h3>
+            <ApiKeyRiskNote />
             <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-or-..."
-              className="w-full px-4 py-3 bg-paper border border-line rounded-lg text-ink placeholder:text-muted mb-4 focus:outline-none focus:border-primary" />
+              className="w-full px-4 py-3 bg-paper border border-line rounded-lg text-ink placeholder:text-muted mt-4 mb-4 focus:outline-none focus:border-primary" />
             <div className="flex gap-3 justify-end">
               <button onClick={() => setShowApiKeyInput(false)} className="px-4 py-2 text-secondary hover:text-ink">Batal</button>
               <button onClick={() => { localStorage.setItem('openrouter-api-key', apiKey); setShowApiKeyInput(false); handleAnalyze(); }}

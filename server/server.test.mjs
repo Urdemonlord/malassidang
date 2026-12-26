@@ -172,9 +172,189 @@ test('origin asing dan content-type salah ditolak sebelum upstream', async () =>
   assert.equal(captured.length, 0);
 });
 
+// Fixture audio sah minimal per format, dibangun dari struktur
+// formatnya, bukan rekaman asli. Cukup untuk gerbang struktur
+// server, dekode penuh tetap urusan upstream.
+function ebmlElement(id, payload) {
+  return Buffer.concat([Buffer.from(id), Buffer.from([0x80 | payload.length]), payload]);
+}
+function webmFixture(docType = 'webm', withSegment = true) {
+  const header = Buffer.concat([
+    ebmlElement([0x42, 0x86], Buffer.from([1])),
+    ebmlElement([0x42, 0xf7], Buffer.from([1])),
+    ebmlElement([0x42, 0xf2], Buffer.from([4])),
+    ebmlElement([0x42, 0xf3], Buffer.from([8])),
+    ebmlElement([0x42, 0x82], Buffer.from(docType, 'latin1')),
+    ebmlElement([0x42, 0x87], Buffer.from([2])),
+    ebmlElement([0x42, 0x85], Buffer.from([2])),
+  ]);
+  const parts = [
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80 | header.length]),
+    header,
+  ];
+  if (withSegment) {
+    parts.push(Buffer.from([0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
+  }
+  return Buffer.concat(parts);
+}
+function mp4Fixture(brand = 'M4A ', withNextBox = true) {
+  const ftyp = Buffer.alloc(24);
+  ftyp.writeUInt32BE(24, 0);
+  ftyp.write('ftyp', 4, 'latin1');
+  ftyp.write(brand, 8, 'latin1');
+  ftyp.write(brand, 16, 'latin1');
+  ftyp.write('isom', 20, 'latin1');
+  if (!withNextBox) return ftyp;
+  const free = Buffer.alloc(8);
+  free.writeUInt32BE(8, 0);
+  free.write('free', 4, 'latin1');
+  return Buffer.concat([ftyp, free]);
+}
+function oggFixture(payload, version = 0) {
+  const page = Buffer.alloc(27 + 1 + payload.length);
+  page.write('OggS', 0, 'latin1');
+  page[4] = version;
+  page[5] = 0x02;
+  page[26] = 1;
+  page[27] = payload.length;
+  payload.copy(page, 28);
+  return page;
+}
+function opusHead() {
+  const payload = Buffer.alloc(19);
+  payload.write('OpusHead', 0, 'latin1');
+  payload[8] = 1;
+  payload[9] = 1;
+  payload.writeUInt16LE(312, 10);
+  payload.writeUInt32LE(48000, 12);
+  return payload;
+}
+function vorbisHead() {
+  const payload = Buffer.alloc(30);
+  payload[0] = 0x01;
+  payload.write('vorbis', 1, 'latin1');
+  payload[11] = 1;
+  payload.writeUInt32LE(48000, 12);
+  payload[29] = 1;
+  return payload;
+}
+function mp3Frame() {
+  // MPEG1 Layer III 128 kbps 44100 Hz, satu frame utuh 417 byte.
+  const frame = Buffer.alloc(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00], 0);
+  return frame;
+}
+function wavFixture(mutate) {
+  const dataBytes = 320;
+  const wav = Buffer.alloc(44 + dataBytes);
+  wav.write('RIFF', 0, 'latin1');
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write('WAVE', 8, 'latin1');
+  wav.write('fmt ', 12, 'latin1');
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36, 'latin1');
+  wav.writeUInt32LE(dataBytes, 40);
+  if (mutate) mutate(wav);
+  return wav;
+}
+const stt = (audio, mimeType) => validateStt({ audio: audio.toString('base64'), mimeType });
+
 test('STT menolak file bukan audio walau mime mengaku webm', () => {
-  const fake = Buffer.from('ini bukan audio sama sekali').toString('base64');
-  assert.equal(validateStt({ audio: fake, mimeType: 'audio/webm' }).ok, false);
-  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(32)]);
-  assert.equal(validateStt({ audio: webm.toString('base64'), mimeType: 'audio/webm;codecs=opus' }).ok, true);
+  const fake = Buffer.from('ini bukan audio sama sekali');
+  assert.equal(stt(fake, 'audio/webm').ok, false);
+  assert.equal(stt(webmFixture(), 'audio/webm;codecs=opus').ok, true);
+});
+
+test('STT webm wajib DocType webm dan elemen Segment', () => {
+  assert.equal(stt(webmFixture('matroska'), 'audio/webm').ok, false);
+  assert.equal(stt(webmFixture('webm', false), 'audio/webm').ok, false);
+  const magicOnly = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(32)]);
+  assert.equal(stt(magicOnly, 'audio/webm').ok, false);
+});
+
+test('STT mp4 wajib brand audio dan kotak isi sesudah ftyp', () => {
+  assert.equal(stt(mp4Fixture('M4A '), 'audio/mp4').ok, true);
+  assert.equal(stt(mp4Fixture('mp42'), 'audio/mp4').ok, true);
+  assert.equal(stt(mp4Fixture('isom'), 'audio/mp4').ok, true);
+  assert.equal(stt(mp4Fixture('qt  '), 'audio/mp4').ok, false);
+  assert.equal(stt(mp4Fixture('avc1'), 'audio/mp4').ok, false);
+  assert.equal(stt(mp4Fixture('XXXX'), 'audio/mp4').ok, false);
+  assert.equal(stt(mp4Fixture('M4A ', false), 'audio/mp4').ok, false);
+  const truncated = mp4Fixture();
+  truncated.writeUInt32BE(9999, 0);
+  assert.equal(stt(truncated, 'audio/mp4').ok, false);
+});
+
+test('STT ogg wajib codec opus atau vorbis di halaman pertama', () => {
+  assert.equal(stt(oggFixture(opusHead()), 'audio/ogg;codecs=opus').ok, true);
+  assert.equal(stt(oggFixture(vorbisHead()), 'audio/ogg').ok, true);
+  const theora = Buffer.alloc(42);
+  theora[0] = 0x80;
+  theora.write('theora', 1, 'latin1');
+  assert.equal(stt(oggFixture(theora), 'audio/ogg').ok, false);
+  const flac = Buffer.alloc(51);
+  flac[0] = 0x7f;
+  flac.write('FLAC', 1, 'latin1');
+  assert.equal(stt(oggFixture(flac), 'audio/ogg').ok, false);
+  assert.equal(stt(oggFixture(opusHead(), 1), 'audio/ogg').ok, false);
+  const magicOnly = Buffer.concat([Buffer.from('OggS', 'latin1'), Buffer.alloc(64)]);
+  assert.equal(stt(magicOnly, 'audio/ogg').ok, false);
+});
+
+test('STT mp3 wajib frame Layer III utuh, juga sesudah tag ID3', () => {
+  assert.equal(stt(mp3Frame(), 'audio/mpeg').ok, true);
+  const tag = Buffer.concat([
+    Buffer.from('ID3', 'latin1'),
+    Buffer.from([3, 0, 0, 0, 0, 0, 20]),
+    Buffer.alloc(20),
+  ]);
+  assert.equal(stt(Buffer.concat([tag, mp3Frame()]), 'audio/mpeg').ok, true);
+  assert.equal(stt(tag, 'audio/mpeg').ok, false);
+  assert.equal(stt(Buffer.concat([tag, Buffer.from('bukan frame mp3')]), 'audio/mpeg').ok, false);
+  const badSyncsafe = Buffer.from(tag);
+  badSyncsafe[9] = 0x80;
+  assert.equal(stt(Buffer.concat([badSyncsafe, mp3Frame()]), 'audio/mpeg').ok, false);
+  const junkSync = Buffer.alloc(417);
+  junkSync.set([0xff, 0xff, 0xff, 0xff], 0);
+  assert.equal(stt(junkSync, 'audio/mpeg').ok, false);
+  assert.equal(stt(mp3Frame().subarray(0, 100), 'audio/mpeg').ok, false);
+});
+
+test('STT wav wajib chunk fmt sah sebelum data', () => {
+  assert.equal(stt(wavFixture(), 'audio/wav').ok, true);
+  const noFmt = Buffer.concat([
+    Buffer.from('RIFF', 'latin1'), Buffer.alloc(4),
+    Buffer.from('WAVE', 'latin1'), Buffer.alloc(64),
+  ]);
+  noFmt.writeUInt32LE(noFmt.length - 8, 4);
+  assert.equal(stt(noFmt, 'audio/wav').ok, false);
+  assert.equal(stt(wavFixture((w) => w.writeUInt16LE(0, 22)), 'audio/wav').ok, false);
+  assert.equal(stt(wavFixture((w) => w.writeUInt32LE(0, 24)), 'audio/wav').ok, false);
+  assert.equal(stt(wavFixture((w) => w.writeUInt32LE(12345, 28)), 'audio/wav').ok, false);
+  assert.equal(stt(wavFixture((w) => w.writeUInt16LE(0x9999, 20)), 'audio/wav').ok, false);
+  assert.equal(stt(wavFixture((w) => w.write('data', 12, 'latin1')), 'audio/wav').ok, false);
+});
+
+test('STT mime klaiman dikanonisasi dan isi harus cocok klaim', () => {
+  const wav = stt(wavFixture(), ' Audio/X-WAV ; codecs=pcm');
+  assert.equal(wav.ok, true);
+  assert.equal(wav.mimeType, 'audio/wav');
+  assert.equal(wav.extension, 'wav');
+  const mp3 = stt(mp3Frame(), 'audio/mp3');
+  assert.equal(mp3.mimeType, 'audio/mpeg');
+  assert.equal(mp3.extension, 'mp3');
+  const mp4 = stt(mp4Fixture(), 'audio/x-m4a');
+  assert.equal(mp4.mimeType, 'audio/mp4');
+  assert.equal(mp4.extension, 'mp4');
+  const webm = stt(webmFixture(), 'AUDIO/WEBM;codecs=opus');
+  assert.equal(webm.mimeType, 'audio/webm');
+  assert.equal(stt(wavFixture(), 'audio/webm').ok, false);
+  assert.equal(stt(mp4Fixture(), 'audio/ogg').ok, false);
+  assert.equal(stt(webmFixture(), 'video/webm').ok, false);
 });
