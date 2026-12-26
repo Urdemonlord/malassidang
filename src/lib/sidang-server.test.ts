@@ -10,7 +10,9 @@ describe('validateMessages', () => {
       ],
     });
     expect(result.ok).toBe(true);
-    expect(result.messages).toHaveLength(2);
+    // Pesan system dari klien dibuang, server membangun sendiri.
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages?.[0].role).toBe('user');
   });
 
   it('menolak payload bukan objek messages', () => {
@@ -100,14 +102,35 @@ describe('validateTts dan splitTtsChunks', () => {
 });
 
 describe('validateStt', () => {
-  const audio = Buffer.from('rekaman-jawaban').toString('base64');
+  // Fixture struktur minimal: header EBML DocType webm plus
+  // Segment, dan ftyp brand M4A plus kotak free. Tes struktur
+  // lengkap per format ada di server/server.test.mjs.
+  const webmBytes = Buffer.from([
+    0x1a, 0x45, 0xdf, 0xa3, 0x9f,
+    0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01,
+    0x42, 0xf2, 0x81, 0x04, 0x42, 0xf3, 0x81, 0x08,
+    0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d,
+    0x42, 0x87, 0x81, 0x02, 0x42, 0x85, 0x81, 0x02,
+    0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  ]);
+  const mp4Bytes = Buffer.alloc(32);
+  mp4Bytes.writeUInt32BE(24, 0);
+  mp4Bytes.write('ftypM4A ', 4, 'latin1');
+  mp4Bytes.write('M4A isom', 16, 'latin1');
+  mp4Bytes.writeUInt32BE(8, 24);
+  mp4Bytes.write('free', 28, 'latin1');
+  const audio = webmBytes.toString('base64');
   it('menerima webm opus Android dan mp4 Safari', () => {
     const webm = validateStt({ audio, mimeType: 'audio/webm;codecs=opus' });
     expect(webm.ok).toBe(true);
     expect(webm.mimeType).toBe('audio/webm');
     expect(webm.extension).toBe('webm');
-    expect(webm.audio?.toString()).toBe('rekaman-jawaban');
-    expect(validateStt({ audio, mimeType: 'audio/mp4' }).extension).toBe('mp4');
+    expect(webm.audio?.equals(webmBytes)).toBe(true);
+    const mp4 = validateStt({ audio: mp4Bytes.toString('base64'), mimeType: 'audio/x-m4a' });
+    expect(mp4.ok).toBe(true);
+    expect(mp4.mimeType).toBe('audio/mp4');
+    expect(mp4.extension).toBe('mp4');
+    expect(validateStt({ audio, mimeType: 'audio/mp4' }).ok).toBe(false);
   });
   it('menolak format asing, base64 rusak, dan kosong', () => {
     expect(validateStt({ audio, mimeType: 'video/mp4' }).ok).toBe(false);

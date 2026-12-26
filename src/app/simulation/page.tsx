@@ -15,7 +15,7 @@ import { buildThesisContext, FREE_CONTEXT_BUDGET, BYOK_CONTEXT_BUDGET } from '@/
 import { cancelRecording, finishRecording, isVoiceSupported, requestMicPermission, speakIndonesian, startRecording, stopAudio, startListening, stopListening, unlockAudio } from '@/lib/voice';
 import { resolvePersonaGender } from '@/lib/persona';
 import { autoSendDecision, autoSendRemainingMs, cancelAutoSend, createAutoSendState, recordTranscript, shouldAutoListen, SILENCE_MS } from '@/lib/auto-voice';
-import { Icon, Logo, ModeSelect, PersonaAvatar, SiteFooter, SiteHeader } from '@/components/ui';
+import { ApiKeyRiskNote, Icon, Logo, ModeSelect, PersonaAvatar, SiteFooter, SiteHeader } from '@/components/ui';
 import { activeStageIndex, buildSlides, parseSessionMode, SESSION_MODE_KEY } from '@/lib/slides';
 import type { PresentationSlide, SessionMode } from '@/lib/slides';
 import { parsePptx, pptContextText } from '@/lib/pptx';
@@ -650,6 +650,7 @@ export default function SimulationPage() {
           </a>
           . Key hanya tersimpan di browser ini.
         </p>
+        <ApiKeyRiskNote />
         <input
           type="password"
           value={apiKey}

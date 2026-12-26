@@ -7,6 +7,28 @@ export interface PdfTextItem {
   str: string;
 }
 
+/**
+ * Batas ukuran file sebelum parse di browser. PDF, DOCX, dan TXT
+ * dibaca utuh ke memori tab, file raksasa membuat tab macet sebelum
+ * teks apa pun keluar. Angka sejajar cap PPTX 20 MB di pptx.ts. DOCX
+ * lebih ketat karena isinya zip, 10 MB DOCX sudah sangat besar
+ * untuk skripsi atau tesis. TXT paling ketat, 5 MB teks polos sudah
+ * jutaan kata, jauh di atas skripsi mana pun.
+ */
+export const PDF_MAX_BYTES = 20 * 1024 * 1024;
+export const DOCX_MAX_BYTES = 10 * 1024 * 1024;
+export const TXT_MAX_BYTES = 5 * 1024 * 1024;
+
+function assertDocumentSize(file: File, kind: 'PDF' | 'DOCX' | 'TXT', maxBytes: number): void {
+  if (file.size <= maxBytes) return;
+  const sizeMb = (file.size / (1024 * 1024)).toFixed(1).replace('.', ',');
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
+  throw {
+    type: 'TOO_LARGE',
+    message: `File ${kind} terlalu besar (${sizeMb} MB). Maksimal ${maxMb} MB. Kompres file-nya, atau upload bagian yang perlu saja.`,
+  } as DocumentError;
+}
+
 // Celah antar item lebih besar dari ini dianggap batas kolom, bukan spasi kata.
 // Spasi kata dan justifikasi umumnya di bawah 15pt, celah kolom di atas 30pt.
 const COLUMN_GAP = 28;
@@ -70,6 +92,7 @@ export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
  * Extract text from DOCX file using mammoth
  */
 export async function extractTextFromDOCX(file: File): Promise<string> {
+  assertDocumentSize(file, 'DOCX', DOCX_MAX_BYTES);
   try {
     const mammoth = await import('mammoth');
     const arrayBuffer = await file.arrayBuffer();
@@ -99,6 +122,7 @@ export async function extractTextFromDOCX(file: File): Promise<string> {
  * Note: Requires pdfjs-dist to be installed
  */
 export async function extractTextFromPDF(file: File): Promise<string> {
+  assertDocumentSize(file, 'PDF', PDF_MAX_BYTES);
   try {
     // Dynamic import to avoid SSR issues
     // Legacy build: ada polyfill untuk API baru seperti Uint8Array.toHex
@@ -181,6 +205,7 @@ export async function extractTextFromFile(file: File): Promise<string> {
   }
 
   if (extension === 'txt' || file.type === 'text/plain') {
+    assertDocumentSize(file, 'TXT', TXT_MAX_BYTES);
     return file.text();
   }
 
@@ -190,7 +215,7 @@ export async function extractTextFromFile(file: File): Promise<string> {
 
   throw {
     type: 'INVALID_FORMAT',
-    message: 'Format file tidak didukung. Gunakan PDF atau TXT.',
+    message: 'Format file tidak didukung. Gunakan PDF, DOCX, atau TXT.',
   } as DocumentError;
 }
 
